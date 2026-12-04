@@ -4,9 +4,12 @@
   "description": "Community tournaments and Glicko-2 ladder (static site + Supabase)",
   "scripts": {
     "test:db": "bash tests/run.sh",
-    "dev": "node tests/dev-server.mjs"
+    "demo:reset": "bash tests/reset-demo.sh",
+    "dev": "node tests/dev-server.mjs",
+    "test:ui": "bash tests/reset-demo.sh && node tests/ui.cjs"
   },
   "devDependencies": {
-    "pg": "^8.13.0"
+    "pg": "^8.13.0",
+    "playwright": "1.63.0"
   }
 }

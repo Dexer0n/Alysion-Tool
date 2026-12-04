@@ -81,16 +81,27 @@ After that, use the site's **Admin** page to promote organizers. No more SQL nee
 - **Fan-made project.** Avoid using the game's official logos or art unless you have permission.
 
 ## Development and tests
-Requires Postgres 15+ and Node 18+ locally. The tests stub Supabase's `auth` schema.
+You need Postgres 15+ (with `psql`, `createdb` and `dropdb` on your PATH) and Node 18+. The tests run against a local Postgres; a stub stands in for Supabase's `auth` schema, so no Supabase account is needed.
+
+Point the tools at your Postgres with the standard environment variables, e.g. `export PGHOST=localhost PGUSER=postgres` (add `PGPASSWORD` / `PGPORT` if needed). The scripts create and drop their own databases (`tl_test`, `tl_demo`).
+
 ```bash
 npm install
-PGHOST=... PGUSER=... npm run test:db        # SQL suite: permissions, brackets (3–14 players, SE/DE), RR, Swiss, disputes, Glicko-2
-# UI tests: load demo data into a database called tl_demo, start the local API, run the browser suite
-createdb tl_demo && psql -d tl_demo -f tests/supabase_stub.sql -f supabase/schema.sql -f tests/seed_demo.sql
-PGDATABASE=tl_demo npm run dev &                # serves the site + a minimal PostgREST stand-in on :8787
-node tests/ui.cjs                               # needs Playwright
+npx playwright install chromium   # one-time browser download for the UI tests
+
+npm run test:db                   # SQL suite: permissions, brackets (3–14 players, single/double elim),
+                                  # round robin, Swiss, disputes, challenges, Glicko-2
 ```
-`tests/dev-server.mjs` is a test harness only. Production uses Supabase's real API.
+
+**Browser tests and local preview.** The UI tests and the dev server use a demo database of fictional players.
+```bash
+npm run demo:reset                # create tl_demo with demo tournaments, ladder and results
+npm run dev                       # terminal 1: site + a minimal Supabase API stand-in on http://localhost:8787
+npm run test:ui                   # terminal 2: resets the demo data, then runs the browser suite
+```
+- Open <http://localhost:8787> to browse the demo as a signed-out visitor. Discord login doesn't work locally; the UI tests sign in as demo players by themselves and save screenshots to `tests/shots/`.
+- `test:ui` resets `tl_demo` before running because the test changes data (it creates a tournament, reports matches, resolves a dispute). Run `npm run demo:reset` again if you've clicked around and want the original demo back.
+- `tests/dev-server.mjs` is a test harness only. It implements just the API calls the site makes and trusts unsigned login tokens. Production uses Supabase's real API.
 
 ## Project layout
 ```

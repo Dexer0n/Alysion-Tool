@@ -1,6 +1,6 @@
 // Local test server: serves the site and a minimal PostgREST-compatible API
 // (only the request shapes js/api.js uses) on top of a local Postgres.
-// Not for production. Usage: node tests/dev-server.mjs  (env: PG*, PORT)
+// Not for production. Usage: npm run dev  (env: PG* for the connection, PGDATABASE defaults to tl_demo; PORT defaults to 8787)
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import pg from 'pg';
 
 pg.types.setTypeParser(20, (v) => Number(v));   // bigint -> number, like PostgREST
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const pool = new pg.Pool({ database: process.env.PGDATABASE || 'tl_test' });
+const pool = new pg.Pool({ database: process.env.PGDATABASE || 'tl_demo' });
 pool.on('error', (e) => console.error('pg pool:', e.message));
 const PORT = +(process.env.PORT || 8787);
 const ident = (s) => { if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error('bad identifier ' + s); return `"${s}"`; };

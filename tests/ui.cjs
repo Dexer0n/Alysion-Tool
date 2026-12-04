@@ -1,4 +1,5 @@
-// Browser test against tests/dev-server.mjs + demo seed. Usage: node tests/ui.cjs [outdir]
+// Browser test against tests/dev-server.mjs + demo seed. Usage: npm run test:ui (resets demo data first)
+// or: node tests/ui.cjs [outdir]  -- the demo data must be fresh; the test changes it.
 const { chromium } = require('playwright');
 const path = require('path');
 const BASE = process.env.BASE || 'http://localhost:8787';
@@ -34,6 +35,10 @@ const shot = (page, name, full = true) => page.screenshot({ path: path.join(OUT,
 function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console.log('ok -', msg); }
 
 (async () => {
+  try { await fetch(BASE + '/js/config.js'); } catch {
+    console.error(`Dev server not reachable at ${BASE}. Start it in another terminal with: npm run dev`);
+    process.exit(1);
+  }
   browser = await chromium.launch();
 
   // anonymous

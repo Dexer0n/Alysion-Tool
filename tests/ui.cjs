@@ -130,6 +130,8 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   expect(await adm.isVisible('#challenge'), 'challenge button on other profile');
   await shot(adm, '08-profile');
   await go(adm, '#/admin');
+  expect((await adm.$eval(`select[data-user="${uid(1)}"]`, (el) => el.options[el.selectedIndex].text)) === 'Admin', 'own role shows as Admin');
+  expect((await adm.$eval(`select[data-user="${uid(6)}"]`, (el) => [...el.options].map((o) => o.text).join(','))) === 'Player,Organizer,Admin', 'role labels capitalized');
   await adm.selectOption(`select[data-user="${uid(6)}"]`, 'organizer');
   await adm.waitForSelector('#toast.show');
   expect((await adm.textContent('#toast')).includes('Role updated'), 'admin changes a role');

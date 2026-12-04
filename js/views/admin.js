@@ -2,6 +2,9 @@ import * as api from '../api.js';
 import { esc, player, toast, fail, fmtDate } from '../ui.js';
 import { isAdmin } from '../app.js';
 
+// value = what the database stores (lowercase), label = what people see
+const ROLES = [['player', 'Player'], ['organizer', 'Organizer'], ['admin', 'Admin']];
+
 export default async function admin(el, _p, { state }) {
   if (!isAdmin()) {
     el.innerHTML = '<section class="wrap"><div class="empty"><h2>Admins only</h2></div></section>';
@@ -12,7 +15,7 @@ export default async function admin(el, _p, { state }) {
     <td>${player(u)}</td><td class="muted small">${esc(u.ign || '')}</td>
     <td class="small muted">${esc(fmtDate(u.created_at, false))}</td>
     <td><select data-user="${esc(u.id)}" aria-label="Role for ${esc(u.username)}"${u.id === state.me.id ? ' disabled' : ''}>
-      ${['Player', 'Organizer', 'Admin'].map((r) => `<option${r === u.role ? ' selected' : ''}>${r}</option>`).join('')}
+      ${ROLES.map(([value, label]) => `<option value="${value}"${value === u.role ? ' selected' : ''}>${label}</option>`).join('')}
     </select></td></tr>`;
 
   el.innerHTML = `<section class="wrap">

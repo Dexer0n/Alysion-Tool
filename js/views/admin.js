@@ -7,7 +7,7 @@ export default async function admin(el, _p, { state }) {
     el.innerHTML = '<section class="wrap"><div class="empty"><h2>Admins only</h2></div></section>';
     return;
   }
-  const users = await api.allProfiles();
+  const users = (await api.allProfiles()).filter((u) => !u.deleted_at);
   const rowHtml = (u) => `<tr data-name="${esc((u.username + ' ' + (u.ign || '')).toLowerCase())}">
     <td>${player(u)}</td><td class="muted small">${esc(u.ign || '')}</td>
     <td class="small muted">${esc(fmtDate(u.created_at, false))}</td>

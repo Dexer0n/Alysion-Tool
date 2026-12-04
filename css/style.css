@@ -129,6 +129,13 @@ dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--li
 dialog::backdrop { background: rgba(3, 6, 15, .7); }
 .opts { display: grid; gap: 8px; margin: 14px 0; }
 .opt { justify-content: flex-start; }
+.foot a { margin-left: 10px; }
+.danger-zone { border-color: #6b2a39; }
+.confirm { display: grid; gap: 6px; font-weight: 600; font-size: 14px; margin: 14px 0; }
+.prose h2 { margin-top: 28px; }
+.prose li { margin-bottom: 6px; }
+.prose .tbl { margin: 8px 0 14px; }
+.lead-s { font-size: 18px; color: var(--mute); }
 .foot { border-top: 1px solid var(--line); color: var(--mute); font-size: 13px; text-align: center; padding: 18px 16px; }
 
 /* hero */

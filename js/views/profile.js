@@ -1,5 +1,5 @@
 import * as api from '../api.js';
-import { esc, avatar, player, rating, provisional, ordinal, fmtDate, sparkline, toast, fail } from '../ui.js';
+import { esc, avatar, player, rating, provisional, ordinal, fmtDate, sparkline, toast, fail, openDialog } from '../ui.js';
 import { loadMe, refresh } from '../app.js';
 
 export default async function profile(el, [id], { state }) {
@@ -15,6 +15,7 @@ export default async function profile(el, [id], { state }) {
   const tnames = await api.tournamentNames([...placements.map((x) => x.tournament_id), ...matches.map((m) => m.tournament_id)]);
   const P = await api.profiles([id, ...matches.flatMap((m) => [m.p1, m.p2])]);
   const own = state.me?.id === id;
+  const deleted = !!p.deleted_at;
   const finished = placements.filter((x) => x.placement);
 
   el.innerHTML = `<section class="wrap">
@@ -23,6 +24,7 @@ export default async function profile(el, [id], { state }) {
         <h1>${esc(p.username)}</h1>
         ${p.ign ? `<p class="muted">In game: <strong>${esc(p.ign)}</strong></p>` : ''}
         ${p.role !== 'player' ? `<span class="chip">${esc(p.role)}</span>` : ''}
+        ${deleted ? '<p class="muted small">This player deleted their account. Past results are kept without their details.</p>' : ''}
       </div></div>
       <div class="stats">
         <div><span class="k">Rating</span><span class="v">${rating(r?.rating)}${r && provisional(r.rd) ? '<abbr title="Provisional">?</abbr>' : ''}</span></div>
@@ -32,7 +34,7 @@ export default async function profile(el, [id], { state }) {
     </div>
     <div class="panel trend"><h3>Rating trend</h3>${sparkline(hist.map((h) => h.rating_after))}</div>
 
-    ${state.me && !own ? `<div class="panel"><h3>Challenge ${esc(p.username)}</h3>
+    ${state.me && !own && !deleted ? `<div class="panel"><h3>Challenge ${esc(p.username)}</h3>
       <p class="small muted">A rated 1v1 outside tournaments. Play it in game, then both of you report the score under My matches.</p>
       <div class="row"><select id="bo" aria-label="Match length"><option value="1">Best of 1</option><option value="3" selected>Best of 3</option><option value="5">Best of 5</option></select>
       <button class="btn pri" id="challenge">Send challenge</button></div></div>` : ''}
@@ -41,6 +43,10 @@ export default async function profile(el, [id], { state }) {
       <div class="cols"><label>Display name<input name="username" value="${esc(p.username)}" required maxlength="32"></label>
       <label>In-game name<input name="ign" value="${esc(p.ign || '')}" maxlength="32"></label></div>
       <div class="row end"><button class="btn" type="submit">Save</button></div></form>` : ''}
+    ${own ? `<div class="panel danger-zone"><h3>Delete account</h3>
+      <p class="small muted">Deletes your login, email and Discord link, and removes your name and avatar. Past results stay, shown as "Deleted player".
+        <a href="#/privacy">Details</a></p>
+      <button class="btn danger" id="delete">Delete my account</button></div>` : ''}
 
     <div class="two">
       <div><div class="sec-h"><h2>Tournaments</h2></div>
@@ -66,6 +72,35 @@ export default async function profile(el, [id], { state }) {
       toast('Challenge sent. It shows under My matches for both of you.');
       location.hash = '#/matches';
     } catch (err) { fail(err); b.disabled = false; }
+  });
+  el.querySelector('#delete')?.addEventListener('click', () => {
+    openDialog(`<h2>Delete your account?</h2>
+      <p>This can't be undone. Your login, email and Discord link are deleted, your name and avatar are removed,
+        and you leave any tournaments that haven't started. Past results stay as "Deleted player".</p>
+      <label class="confirm">Type <strong>DELETE</strong> to confirm<input id="confirm-del" autocomplete="off"></label>
+      <div class="row end"><button class="btn ghost" data-close>Keep my account</button>
+        <button class="btn danger" id="yes" disabled>Delete account</button></div>`, (dlg) => {
+      const input = dlg.querySelector('#confirm-del'), yes = dlg.querySelector('#yes');
+      input.addEventListener('input', () => { yes.disabled = input.value.trim() !== 'DELETE'; });
+      yes.addEventListener('click', async () => {
+        yes.disabled = true;
+        try {
+          await api.rpc('delete_my_account');
+          dlg.close();
+          await api.signOut('local').catch(() => {});
+          await loadMe();
+          toast('Your account was deleted.');
+          location.hash = '#/';
+        } catch (err) {
+          const msg = /delete_my_account/.test(err.message)
+            ? 'Account deletion is not set up on this site yet. Ask an admin.'
+            : err.message;
+          fail(new Error(msg));
+          yes.disabled = false;
+        }
+      });
+      setTimeout(() => input.focus(), 0);
+    });
   });
   el.querySelector('#edit')?.addEventListener('submit', async (e) => {
     e.preventDefault();

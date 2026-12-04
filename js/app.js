@@ -8,6 +8,7 @@ import ladder from './views/ladder.js';
 import profile from './views/profile.js';
 import myMatches from './views/matches.js';
 import admin from './views/admin.js';
+import privacy from './views/privacy.js';
 
 const cfg = window.TL_CONFIG || {};
 export const state = { session: null, me: null };
@@ -25,6 +26,7 @@ const ROUTES = [
   [/^p\/([0-9a-f-]{36})$/, profile],
   [/^matches$/, myMatches],
   [/^admin$/, admin],
+  [/^privacy$/, privacy],
 ];
 
 export const isOrganizer = () => ['organizer', 'admin'].includes(state.me?.role);

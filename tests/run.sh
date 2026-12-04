@@ -6,4 +6,5 @@ dropdb --if-exists tl_test && createdb tl_test
 P="psql -X -q -v ON_ERROR_STOP=1 -d tl_test"
 $P -f tests/supabase_stub.sql
 $P -f supabase/schema.sql
+for m in supabase/migrations/*.sql; do $P -f "$m"; done
 $P -f tests/test.sql

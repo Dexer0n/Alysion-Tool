@@ -141,6 +141,39 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   await go(plain, '#/tournaments/new');
   expect((await plain.textContent('#app')).includes('Organizer role needed'), 'create page gated');
 
+  // privacy page
+  const anon = await pageAs(null);
+  await go(anon, '#/');
+  await anon.click('.foot a[href="#/privacy"]');
+  await anon.waitForSelector('.prose h1');
+  expect((await anon.textContent('.prose')).includes('Deleting your account'), 'privacy page reachable from footer');
+  await shot(anon, '13-privacy');
+
+  // deletion refused while playing in a live tournament (u3 is in the live Swiss event)
+  const live = await pageAs(3);
+  await go(live, `#/p/${uid(3)}`);
+  await live.click('#delete');
+  await live.fill('#confirm-del', 'DELETE');
+  await live.click('#yes');
+  await live.waitForSelector('#toast.show.t-err');
+  expect((await live.textContent('#toast')).includes('live tournament'), 'deletion refused during live tournament');
+  // the refused request is logged by the browser as a 400; that's the expected outcome here
+  for (let i = errors.length - 1; i >= 0; i--) if (errors[i].startsWith('[u3]') && errors[i].includes('status of 400')) errors.splice(i, 1);
+
+  // u14 deletes their account
+  const del = await pageAs(14);
+  await go(del, `#/p/${uid(14)}`);
+  await del.click('#delete');
+  expect(await del.isDisabled('#yes'), 'delete button disabled until DELETE typed');
+  await del.fill('#confirm-del', 'DELETE');
+  await del.click('#yes');
+  await del.waitForSelector('#signin');
+  expect((await del.textContent('#toast')).includes('deleted'), 'account deleted and signed out');
+  await go(del, `#/p/${uid(14)}`);
+  expect((await del.textContent('.prof-id h1')) === 'Deleted player', 'profile anonymized');
+  await go(adm, '#/admin');
+  expect(!(await adm.locator(`select[data-user="${uid(14)}"]`).count()), 'deleted account hidden from admin list');
+
   // mobile
   const mob = await pageAs(2, { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
   for (const [h, n] of [['#/', '09-mobile-home'], ['#/t/1', '10-mobile-bracket'], ['#/t/3', '11-mobile-swiss'], ['#/ladder', '12-mobile-ladder']]) {

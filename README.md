@@ -17,6 +17,7 @@ Community tournaments and a ranked ladder for Digimon Alysion players. It's a st
 - **Two-sided result reporting.** Both players report. Matching scores confirm the match. Different scores mark it *disputed* and the organizer settles it. Organizers can also set results for no-shows and forfeits.
 - **Glicko-2 ladder.** Updates on every confirmed rated match, from tournaments and from 1v1 **challenges** between players. RD grows during inactivity (one rating period per week). A "?" marks provisional ratings.
 - **Season points.** Each tournament has its own placement-points table (e.g. 100/70/50…). Points add up per season tag.
+- **Privacy page and self-service account deletion.** Players can delete their login, email and Discord link from their profile; past results stay, anonymized as "Deleted player".
 - **Tamper-resistant.** Brackets, results, ratings and permissions are enforced in Postgres: row-level security plus `SECURITY DEFINER` functions. Clients can only read tables and call the allowed functions, so editing the JavaScript can't fake a result.
 
 | Swiss, live | Double elimination, finished |
@@ -38,6 +39,7 @@ Everything runs on free tiers:
 ### 1. Create the Supabase project
 1. Sign up at supabase.com, then create a **New project**. Pick a region near your players and save the database password somewhere.
 2. Open **SQL Editor**, then **New query**. Paste all of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. It should finish with "Success. No rows returned".
+   Then run each file in [`supabase/migrations/`](supabase/migrations/) the same way, in number order.
 3. Open **Project Settings**, then **API**. Copy the **Project URL** and the **anon / public** key. If your dashboard only shows a "Publishable key", use that one.
 
 ### 2. Create the Discord application
@@ -71,6 +73,13 @@ After that, use the site's **Admin** page to promote organizers. No more SQL nee
 3. The organizer clicks **Start**. Sign-ups lock and the bracket (or round 1) is generated.
 4. Players play in game, then open **My matches** and report the score. When both reports match, the result is confirmed, the bracket advances and ratings update. Swiss rounds pair themselves once every match in the round is done.
 5. When the last match is confirmed, the tournament finishes, placements are calculated and season points are awarded.
+
+## Updating an existing site
+Code changes go live as soon as they're pushed to `main`. Database changes come as numbered files in `supabase/migrations/`: when a new one appears, paste it into the Supabase SQL Editor and run it once. Each migration is safe to run again, and the website keeps working in the meantime; features that need the migration show "not set up yet" until it has been run.
+
+| Migration | Adds |
+|---|---|
+| `002_account_deletion.sql` | "Delete my account", hiding deleted players from the ladders |
 
 ## Design notes and limits
 - **Results are self-reported.** The game has no public match API that this site uses, so trust comes from two-sided confirmation plus organizer review. Alt accounts can still farm challenge ratings. If that becomes a problem, make challenges unrated by changing `rated` in `create_challenge`.
@@ -112,6 +121,8 @@ js/api.js                      all data access
 js/ui.js                       shared rendering (match cards, dialogs, escaping)
 js/views/*.js                  pages
 js/vendor/supabase.js          supabase-js 2.45.4 (UMD build, MIT)
-supabase/schema.sql            database, security rules, bracket engine, ratings
+supabase/schema.sql            database, security rules, bracket engine, ratings (run first)
+supabase/migrations/           later database changes, run in number order
+js/views/privacy.js            privacy page
 tests/                         SQL tests, demo seed, local API stand-in, browser tests
 ```

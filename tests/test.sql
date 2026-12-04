@@ -283,4 +283,65 @@ do $$ begin
   assert inflated_rd(50, 0.06, now() - interval '3 days') = 50;
 end $$;
 
+\echo '== Account deletion (migration 002)'
+do $$ declare reg bigint; live bigint; ch bigint; n_matches int; begin
+  -- u9 has played rated matches earlier in this suite
+  select count(*) into n_matches from matches where u(9) in (p1, p2);
+  assert n_matches > 0 and (select games from ratings where user_id = u(9)) > 0;
+  assert exists (select 1 from leaderboard where id = u(9));
+
+  -- u9 signs up for an upcoming event and has an open challenge
+  perform login(2);
+  reg := create_tournament('Upcoming', null, 'single_elim', 1);
+  perform login(9); perform join_tournament(reg);
+  ch := create_challenge(u(4), 1);
+
+  -- u16 is in a live tournament: deletion refused
+  perform login(2);
+  live := create_tournament('Live one', null, 'single_elim', 1);
+  perform login(16); perform join_tournament(live);
+  perform login(14); perform join_tournament(live);
+  perform login(2); perform start_tournament(live);
+  perform login(16);
+  begin perform delete_my_account(); assert false, 'deleted during live tournament';
+  exception when raise_exception then null; end;
+  assert exists (select 1 from auth.users where id = u(16));
+
+  -- the only admin can't delete themselves
+  perform login(1);
+  begin perform delete_my_account(); assert false, 'only admin deleted';
+  exception when raise_exception then null; end;
+
+  -- u9 deletes their account
+  perform login(9);
+  perform delete_my_account();
+  assert not exists (select 1 from auth.users where id = u(9)), 'login row still there';
+  assert (select username from profiles where id = u(9)) = 'Deleted player';
+  assert (select avatar_url is null and ign is null and deleted_at is not null from profiles where id = u(9));
+  assert not exists (select 1 from participants where tournament_id = reg and user_id = u(9)), 'still registered';
+  assert (select status from matches where id = ch) = 'cancelled';
+  assert (select count(*) from matches where u(9) in (p1, p2)) = n_matches + 1, 'past matches changed';
+  assert exists (select 1 from participants p join tournaments t on t.id = p.tournament_id
+                 where p.user_id = u(9) and t.status = 'completed'), 'finished placements removed';
+  assert not exists (select 1 from leaderboard where id = u(9)), 'still on ladder';
+  assert not exists (select 1 from season_points where user_id = u(9)), 'still on season ladder';
+
+  perform login(4);
+  begin perform create_challenge(u(9), 1); assert false, 'challenged deleted player';
+  exception when raise_exception then null; end;
+
+  -- same Discord account signing up again gets a fresh profile
+  insert into auth.users (id, raw_user_meta_data) values ('10000000-0000-0000-0000-000000000015', '{"full_name":"Back again"}');
+  assert (select username from profiles where id = '10000000-0000-0000-0000-000000000015') = 'Back again';
+end $$;
+
+\echo '== Account deletion is not callable anonymously'
+set role anon;
+select set_config('request.jwt.claim.sub', '', false);
+do $$ begin
+  begin perform delete_my_account(); assert false, 'anon deleted';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
 \echo 'ALL TESTS PASSED'

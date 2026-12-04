@@ -23,7 +23,7 @@ export function signIn() {
     options: { redirectTo: location.origin + location.pathname, scopes: 'identify' },
   });
 }
-export const signOut = () => sb.auth.signOut();
+export const signOut = (scope = 'global') => sb.auth.signOut({ scope });
 
 // ---- profiles & ratings ----------------------------------------------------
 
@@ -32,7 +32,7 @@ const uniq = (ids) => [...new Set(ids.filter(Boolean))];
 export async function profiles(ids) {
   const need = uniq(ids).filter((id) => !profileCache.has(id));
   if (need.length) {
-    const rows = ok(await sb.from('profiles').select('id,username,ign,avatar_url,role').in('id', need));
+    const rows = ok(await sb.from('profiles').select('*').in('id', need));   // '*': tolerant of schema additions
     rows.forEach((r) => profileCache.set(r.id, r));
   }
   const out = {};
@@ -59,7 +59,7 @@ export async function updateProfile(id, fields) {
 }
 
 export async function allProfiles() {
-  const rows = ok(await sb.from('profiles').select('id,username,ign,avatar_url,role,created_at').order('username').limit(1000));
+  const rows = ok(await sb.from('profiles').select('*').order('username').limit(1000));
   rows.forEach((r) => profileCache.set(r.id, r));
   return rows;
 }

@@ -12,7 +12,7 @@ export default async function admin(el, _p, { state }) {
     <td>${player(u)}</td><td class="muted small">${esc(u.ign || '')}</td>
     <td class="small muted">${esc(fmtDate(u.created_at, false))}</td>
     <td><select data-user="${esc(u.id)}" aria-label="Role for ${esc(u.username)}"${u.id === state.me.id ? ' disabled' : ''}>
-      ${['player', 'organizer', 'admin'].map((r) => `<option${r === u.role ? ' selected' : ''}>${r}</option>`).join('')}
+      ${['Player', 'Organizer', 'Admin'].map((r) => `<option${r === u.role ? ' selected' : ''}>${r}</option>`).join('')}
     </select></td></tr>`;
 
   el.innerHTML = `<section class="wrap">

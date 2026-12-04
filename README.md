@@ -6,7 +6,7 @@ Community tournaments and a ranked ladder for Digimon Alysion players. It's a st
 
 ## Features
 
-- **Discord login.** No passwords. The site reads only the Discord name and avatar (`identify` scope).
+- **Discord login.** No passwords. Discord shares the name, avatar and email (Supabase always requests the `email` scope). Only the name and avatar are public; the email stays in Supabase's private auth table.
 - **Roles.** `player`, `organizer` (creates and runs tournaments), `admin` (manages roles, can step in anywhere).
 - **Formats.**
   - Single elimination

@@ -69,5 +69,5 @@ export default async function home(el, _p, { state }) {
     </div>
   </section>
   ${state.me ? '' : `<section class="wrap"><div class="cta"><h2>New here?</h2>
-    <p>Sign in with your Discord account. No password, and the site only reads your name and avatar.</p></div></section>`}`;
+    <p>Sign in with your Discord account. No password. Other players see only your Discord name and avatar.</p></div></section>`}`;
 }

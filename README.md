@@ -48,7 +48,7 @@ Everything runs on free tiers:
 ### 3. Connect them
 1. In Supabase, go to **Authentication**, then **Sign In / Providers**, then **Discord**. Enable it and paste the Client ID and Secret.
 2. In **Authentication**, then **URL Configuration**:
-   - **Site URL**: the address the site will live at, e.g. `https://<your-github-name>.github.io/tamer-league/`
+   - **Site URL**: the address the site will live at, for this repo `https://dexer0n.github.io/Alysion-Tool/`
    - **Redirect URLs**: add the same URL. For local testing, also add `http://localhost:8000/`.
 
 ### 4. Configure and publish the site

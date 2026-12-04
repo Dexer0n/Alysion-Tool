@@ -1,6 +1,6 @@
 import * as api from '../api.js';
 import { esc, avatar, player, rating, provisional, ordinal, fmtDate, sparkline, toast, fail, openDialog } from '../ui.js';
-import { loadMe, refresh } from '../app.js';
+import { loadMe, refresh, isAdmin } from '../app.js';
 
 export default async function profile(el, [id], { state }) {
   const p = await api.profile(id);
@@ -8,8 +8,11 @@ export default async function profile(el, [id], { state }) {
     el.innerHTML = '<section class="wrap"><div class="empty"><h2>Player not found</h2></div></section>';
     return;
   }
-  const [R, { hist, placements }, matches, decks] = await Promise.all([
-    api.ratings([id]), api.playerHistory(id), api.playerMatches(id, ['completed'], 15), api.playerDecks(id),
+  // record, rating trend and match list: only for the player themselves and admins
+  const priv = state.me?.id === id || isAdmin();
+  const [R, { hist, placements }, matches, decks, rec] = await Promise.all([
+    api.ratings([id]), api.playerHistory(id), priv ? api.playerMatches(id, ['completed'], 15) : [], api.playerDecks(id),
+    priv ? api.playerRecord(id) : null,
   ]);
   const DK = Object.fromEntries((decks || []).map((d) => [d.tournament_id, d.deck]));
   const r = R[id];
@@ -29,11 +32,12 @@ export default async function profile(el, [id], { state }) {
       </div></div>
       <div class="stats">
         <div><span class="k">Rating</span><span class="v">${rating(r?.rating)}${r && provisional(r.rd) ? '<abbr title="Provisional">?</abbr>' : ''}</span></div>
-        <div><span class="k">Record</span><span class="v">${r?.wins ?? 0}–${r?.losses ?? 0}</span></div>
+        ${priv ? `<div><span class="k">Record</span><span class="v">${rec ? `${rec.wins}–${rec.losses}` : '—'}</span></div>` : ''}
         <div><span class="k">Events</span><span class="v">${finished.length}</span></div>
       </div>
     </div>
-    <div class="panel trend"><h3>Rating trend</h3>${sparkline(hist.map((h) => h.rating_after))}</div>
+    ${priv ? `<div class="panel trend"><h3>Rating trend${own ? '' : ' <span class="chip">Admin view</span>'}</h3>${sparkline(hist.map((h) => h.rating_after))}
+      <p class="small muted">Only ${own ? 'you' : 'this player'} and admins can see the record, rating trend and match list.</p></div>` : ''}
 
     ${state.me && !own && !deleted ? `<div class="panel"><h3>Challenge ${esc(p.username)}</h3>
       <p class="small muted">A rated 1v1 outside tournaments. Play it in game, then both of you report the score under My matches.</p>
@@ -49,21 +53,21 @@ export default async function profile(el, [id], { state }) {
         <a href="#/privacy">Details</a></p>
       <button class="btn danger" id="delete">Delete my account</button></div>` : ''}
 
-    <div class="two">
+    <div class="${priv ? 'two' : ''}">
       <div><div class="sec-h"><h2>Tournaments</h2></div>
         ${finished.length ? `<ul class="results">${finished.map((x) => `<li><span class="place">${ordinal(x.placement)}</span>
           <a href="#/t/${x.tournament_id}">${esc(tnames[x.tournament_id] || 'Tournament')}</a>
           ${DK[x.tournament_id] ? `<span class="deck">${esc(DK[x.tournament_id])}</span>` : ''}
           ${x.points_awarded ? `<span class="pts">+${x.points_awarded}</span>` : ''}</li>`).join('')}</ul>`
           : '<p class="muted">No finished tournaments yet.</p>'}</div>
-      <div><div class="sec-h"><h2>Recent matches</h2></div>
+      ${priv ? `<div><div class="sec-h"><h2>Recent matches</h2></div>
         ${matches.length ? `<ul class="results">${matches.map((m) => {
           const won = m.winner === id, opp = m.p1 === id ? m.p2 : m.p1;
           const [a, b] = m.p1 === id ? [m.p1_score, m.p2_score] : [m.p2_score, m.p1_score];
           return `<li><span class="wl ${won ? 'w' : 'l'}">${won ? 'W' : 'L'}</span><span class="score">${esc(a)}–${esc(b)}</span>
             ${player(P[opp], { size: 22 })}<span class="when small muted">${m.tournament_id
               ? `<a href="#/t/${m.tournament_id}">${esc(tnames[m.tournament_id] || 'Tournament')}</a>` : 'Challenge'} · ${esc(fmtDate(m.completed_at, false))}</span></li>`;
-        }).join('')}</ul>` : '<p class="muted">No matches played yet.</p>'}</div>
+        }).join('')}</ul>` : '<p class="muted">No matches played yet.</p>'}</div>` : ''}
     </div>
   </section>`;
 

@@ -19,7 +19,8 @@ export default async function privacy(el, _p, { state }) {
     <table class="tbl">
       <thead><tr><th>Data</th><th>Visible to</th></tr></thead>
       <tbody>
-        <tr><td>Display name, avatar, in-game name, results, ratings</td><td>Everyone, including visitors who aren't signed in. That's how brackets and the ladder work.</td></tr>
+        <tr><td>Display name, avatar, in-game name, ratings, tournament brackets, standings and placements</td><td>Everyone, including visitors who aren't signed in. That's how brackets and the ladder work.</td></tr>
+        <tr><td>Your overall win/loss record, rating history and match list on your profile</td><td>You and the site admins. Individual results still appear in the public brackets they belong to.</td></tr>
         <tr><td>Your deck in a tournament</td><td>You and the site admins while the tournament runs; everyone once it has finished.</td></tr>
         <tr><td>Activity statistics (win rates, disputes, results set by organizers, last activity)</td><td>Site admins, in the Admin tab. The underlying results are public; admins see them summed up per player.</td></tr>
         <tr><td>Email address, Discord account ID</td><td>Not shown on the site and not available through its public data. Only the people who administer the site's database can see them.</td></tr>

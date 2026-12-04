@@ -13,15 +13,15 @@ export default async function ladder(el, [tab]) {
     el.innerHTML = `<section class="wrap">
       <div class="page-h"><h1>Ladder</h1></div>${tabs}
       <p class="hint">Glicko-2 rating from every confirmed rated match: tournaments and 1v1 challenges.
-        A "?" marks a provisional rating (high uncertainty, usually under ~10 games). Ratings drift less certain after weeks of inactivity.</p>
+        A "?" marks a provisional rating (high uncertainty, usually under ~10 games). Ratings drift less certain after weeks of inactivity.
+        Win/loss records are private: each player sees their own on their profile.</p>
       ${rows.length ? `<div class="scroll"><table class="tbl num lb">
-        <thead><tr><th class="n">#</th><th>Player</th><th class="n">Rating</th><th class="n">±</th><th class="n">W–L</th><th class="n">Win %</th></tr></thead>
+        <thead><tr><th class="n">#</th><th>Player</th><th class="n">Rating</th><th class="n">±</th><th class="n">Games</th></tr></thead>
         <tbody>${rows.map((r, i) => `<tr>
           <td class="n rk">${i + 1}</td><td>${player(P[r.id])}${r.ign ? ` <span class="muted small">${esc(r.ign)}</span>` : ''}</td>
           <td class="n strong">${rating(r.rating)}${provisional(r.rd) ? '<abbr title="Provisional">?</abbr>' : ''}</td>
           <td class="n muted">${Math.round(r.rd * 2)}</td>
-          <td class="n">${r.wins}–${r.losses}</td>
-          <td class="n">${r.games ? Math.round((100 * r.wins) / r.games) : 0}%</td></tr>`).join('')}
+          <td class="n">${r.games}</td></tr>`).join('')}
         </tbody></table></div>
         <p class="hint">"±" is the 95% range: the real skill is very likely within rating ± that number.</p>`
         : '<div class="empty"><p>No rated matches yet. Join a tournament or challenge someone from their profile.</p></div>'}

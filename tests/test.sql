@@ -110,7 +110,8 @@ do $$ declare tid bigint := setup_t('single_elim', 5); played int; begin
   assert (select points_awarded from participants where tournament_id = tid and seed = 1) = 100;
   assert (select points_awarded from participants where tournament_id = tid and seed = 3) = 50;
   -- 4 rated matches -> 8 history rows; walkovers unrated
-  assert (select count(*) from rating_history h join matches m on m.id = h.match_id where m.tournament_id = tid) = 8;
+  -- (counted via games: rating_history is private to each player since migration 004)
+  assert (select sum(games) from ratings r join participants p on p.user_id = r.user_id where p.tournament_id = tid) = 8;
 end $$;
 
 \echo '== Double elimination, 6 players, favourites win (no reset)'
@@ -440,6 +441,43 @@ do $$ begin
   begin perform admin_overview(); assert false, 'anon analytics';
   exception when insufficient_privilege then null; end;
   begin perform set_deck(1, 'x'); assert false, 'anon set deck';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
+\echo '== Private records (migration 004)'
+set role authenticated;
+select login(4);
+do $$ declare r record; begin
+  -- other players' W/L can't be read
+  begin perform wins from ratings where user_id = u(3); assert false, 'read wins column';
+  exception when insufficient_privilege then null; end;
+  begin perform * from ratings; assert false, 'select * on ratings';
+  exception when insufficient_privilege then null; end;
+  -- ratings themselves stay public
+  assert (select rating from ratings where user_id = u(3)) is not null;
+  assert (select count(*) from leaderboard) > 0;
+  -- rating history: own only
+  assert (select count(*) from rating_history where user_id = u(3)) = 0, 'saw another player''s history';
+  assert (select count(*) from rating_history where user_id = u(4)) > 0, 'own history hidden';
+  -- record: own yes, others no
+  select * into r from player_record(u(4));
+  assert r.wins + r.losses = r.games, 'own record ' || r::text;
+  begin perform * from player_record(u(3)); assert false, 'read another player''s record';
+  exception when raise_exception then null; end;
+end $$;
+select login(1);
+do $$ begin
+  assert (select count(*) from rating_history where user_id = u(3)) > 0, 'admin sees history';
+  assert (select games from player_record(u(3))) > 0, 'admin reads records';
+end $$;
+reset role;
+set role anon; select set_config('request.jwt.claim.sub', '', false);
+do $$ begin
+  assert (select count(*) from rating_history) = 0, 'anon sees history';
+  begin perform * from player_record('00000000-0000-0000-0000-000000000003'); assert false, 'anon record';
+  exception when insufficient_privilege then null; end;
+  begin perform wins from ratings; assert false, 'anon wins';
   exception when insufficient_privilege then null; end;
 end $$;
 reset role;

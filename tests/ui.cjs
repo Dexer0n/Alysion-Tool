@@ -52,6 +52,7 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   await shot(p, '02-double-elim-finished');
   await go(p, '#/ladder');
   expect((await p.locator('.lb tbody tr').count()) >= 10, 'ladder lists rated players');
+  expect(!(await p.isVisible('th:text("Win %")')) && !(await p.isVisible('th:text("W–L")')), 'ladder shows no win/loss records');
   await shot(p, '03-ladder');
   await go(p, '#/ladder/points');
   expect(await p.locator('#season').isVisible(), 'season points selector');
@@ -129,6 +130,15 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   await go(adm, `#/p/${uid(3)}`);
   expect(await adm.isVisible('#challenge'), 'challenge button on other profile');
   await shot(adm, '08-profile');
+  // private records (migration 004): admin and owner see them, other players don't
+  expect(/^\d+–\d+$/.test(await adm.textContent('.stats div:nth-child(2) .v')), 'admin sees another player\'s record');
+  expect(await adm.isVisible('.trend') && await adm.isVisible('text=Recent matches'), 'admin sees trend and match list');
+  await go(org, `#/p/${uid(3)}`);
+  expect(!(await org.isVisible('text=Record')) && !(await org.isVisible('.trend')) && !(await org.isVisible('text=Recent matches')),
+    'other players can\'t see record, trend or match list');
+  expect(await org.isVisible('.stats') && await org.isVisible('text=Tournaments'), 'rating and tournaments stay public');
+  await go(org, `#/p/${uid(2)}`);
+  expect(/^\d+–\d+$/.test(await org.textContent('.stats div:nth-child(2) .v')) && await org.isVisible('.trend'), 'own profile shows record and trend');
   await go(adm, '#/admin/roles');
   expect((await adm.$eval(`select[data-user="${uid(1)}"]`, (el) => el.options[el.selectedIndex].text)) === 'Admin', 'own role shows as Admin');
   expect((await adm.$eval(`select[data-user="${uid(6)}"]`, (el) => [...el.options].map((o) => o.text).join(','))) === 'Player,Organizer,Admin', 'role labels capitalized');

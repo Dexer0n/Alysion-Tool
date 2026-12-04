@@ -49,7 +49,7 @@ export async function profile(id) {
 export async function ratings(ids) {
   const list = uniq(ids);
   if (!list.length) return {};
-  const rows = ok(await sb.from('ratings').select('user_id,rating,rd,games,wins,losses').in('user_id', list));
+  const rows = ok(await sb.from('ratings').select('user_id,rating,rd,games').in('user_id', list));
   return Object.fromEntries(rows.map((r) => [r.user_id, r]));
 }
 
@@ -133,6 +133,16 @@ export async function leaderboard(limit = 200) {
 
 export async function seasonPoints() {
   return ok(await sb.from('season_points').select('*').order('points', { ascending: false }).limit(1000));
+}
+
+/** Win/loss record: only the player and admins can read it (migration 004). Null when not allowed. */
+export async function playerRecord(uid) {
+  const { data, error } = await sb.rpc('player_record', { p_user: uid });
+  if (!error) return data?.[0] || { wins: 0, losses: 0, games: 0 };
+  if (!/player_record/.test(error.message || '')) return null;
+  // site not migrated yet: the columns are still readable
+  const { data: r } = await sb.from('ratings').select('wins,losses,games').eq('user_id', uid).maybeSingle();
+  return r || { wins: 0, losses: 0, games: 0 };
 }
 
 export async function playerHistory(uid) {

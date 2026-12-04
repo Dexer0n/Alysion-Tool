@@ -83,6 +83,7 @@ Code changes go live as soon as they're pushed to `main`. Database changes come 
 |---|---|
 | `002_account_deletion.sql` | "Delete my account", hiding deleted players from the ladders |
 | `003_decks_and_analytics.sql` | Decks per tournament, Admin tab analytics (run after 002) |
+| `004_private_records.sql` | Win/loss records and rating history visible only to the player and admins (run after 003) |
 
 ## Design notes and limits
 - **Results are self-reported.** The game has no public match API that this site uses, so trust comes from two-sided confirmation plus organizer review. Alt accounts can still farm challenge ratings. If that becomes a problem, make challenges unrated by changing `rated` in `create_challenge`.

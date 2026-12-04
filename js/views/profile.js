@@ -1,0 +1,82 @@
+import * as api from '../api.js';
+import { esc, avatar, player, rating, provisional, ordinal, fmtDate, sparkline, toast, fail } from '../ui.js';
+import { loadMe, refresh } from '../app.js';
+
+export default async function profile(el, [id], { state }) {
+  const p = await api.profile(id);
+  if (!p) {
+    el.innerHTML = '<section class="wrap"><div class="empty"><h2>Player not found</h2></div></section>';
+    return;
+  }
+  const [R, { hist, placements }, matches] = await Promise.all([
+    api.ratings([id]), api.playerHistory(id), api.playerMatches(id, ['completed'], 15),
+  ]);
+  const r = R[id];
+  const tnames = await api.tournamentNames([...placements.map((x) => x.tournament_id), ...matches.map((m) => m.tournament_id)]);
+  const P = await api.profiles([id, ...matches.flatMap((m) => [m.p1, m.p2])]);
+  const own = state.me?.id === id;
+  const finished = placements.filter((x) => x.placement);
+
+  el.innerHTML = `<section class="wrap">
+    <div class="prof">
+      <div class="prof-id">${avatar(p, 72)}<div>
+        <h1>${esc(p.username)}</h1>
+        ${p.ign ? `<p class="muted">In game: <strong>${esc(p.ign)}</strong></p>` : ''}
+        ${p.role !== 'player' ? `<span class="chip">${esc(p.role)}</span>` : ''}
+      </div></div>
+      <div class="stats">
+        <div><span class="k">Rating</span><span class="v">${rating(r?.rating)}${r && provisional(r.rd) ? '<abbr title="Provisional">?</abbr>' : ''}</span></div>
+        <div><span class="k">Record</span><span class="v">${r?.wins ?? 0}–${r?.losses ?? 0}</span></div>
+        <div><span class="k">Events</span><span class="v">${finished.length}</span></div>
+      </div>
+    </div>
+    <div class="panel trend"><h3>Rating trend</h3>${sparkline(hist.map((h) => h.rating_after))}</div>
+
+    ${state.me && !own ? `<div class="panel"><h3>Challenge ${esc(p.username)}</h3>
+      <p class="small muted">A rated 1v1 outside tournaments. Play it in game, then both of you report the score under My matches.</p>
+      <div class="row"><select id="bo" aria-label="Match length"><option value="1">Best of 1</option><option value="3" selected>Best of 3</option><option value="5">Best of 5</option></select>
+      <button class="btn pri" id="challenge">Send challenge</button></div></div>` : ''}
+
+    ${own ? `<form class="panel form" id="edit"><h3>Your profile</h3>
+      <div class="cols"><label>Display name<input name="username" value="${esc(p.username)}" required maxlength="32"></label>
+      <label>In-game name<input name="ign" value="${esc(p.ign || '')}" maxlength="32"></label></div>
+      <div class="row end"><button class="btn" type="submit">Save</button></div></form>` : ''}
+
+    <div class="two">
+      <div><div class="sec-h"><h2>Tournaments</h2></div>
+        ${finished.length ? `<ul class="results">${finished.map((x) => `<li><span class="place">${ordinal(x.placement)}</span>
+          <a href="#/t/${x.tournament_id}">${esc(tnames[x.tournament_id] || 'Tournament')}</a>
+          ${x.points_awarded ? `<span class="pts">+${x.points_awarded}</span>` : ''}</li>`).join('')}</ul>`
+          : '<p class="muted">No finished tournaments yet.</p>'}</div>
+      <div><div class="sec-h"><h2>Recent matches</h2></div>
+        ${matches.length ? `<ul class="results">${matches.map((m) => {
+          const won = m.winner === id, opp = m.p1 === id ? m.p2 : m.p1;
+          const [a, b] = m.p1 === id ? [m.p1_score, m.p2_score] : [m.p2_score, m.p1_score];
+          return `<li><span class="wl ${won ? 'w' : 'l'}">${won ? 'W' : 'L'}</span><span class="score">${esc(a)}–${esc(b)}</span>
+            ${player(P[opp], { size: 22 })}<span class="when small muted">${m.tournament_id
+              ? `<a href="#/t/${m.tournament_id}">${esc(tnames[m.tournament_id] || 'Tournament')}</a>` : 'Challenge'} · ${esc(fmtDate(m.completed_at, false))}</span></li>`;
+        }).join('')}</ul>` : '<p class="muted">No matches played yet.</p>'}</div>
+    </div>
+  </section>`;
+
+  el.querySelector('#challenge')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      await api.rpc('create_challenge', { p_opponent: id, p_best_of: +el.querySelector('#bo').value });
+      toast('Challenge sent. It shows under My matches for both of you.');
+      location.hash = '#/matches';
+    } catch (err) { fail(err); b.disabled = false; }
+  });
+  el.querySelector('#edit')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    const username = f.username.value.trim(), ign = f.ign.value.trim();
+    if (!username) { toast('Display name is required', 'err'); return; }
+    try {
+      await api.updateProfile(id, { username, ign: ign || null });
+      await loadMe();
+      toast('Profile saved.');
+      refresh();
+    } catch (err) { fail(err); }
+  });
+}

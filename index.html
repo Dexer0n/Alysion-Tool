@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Community tournaments and ranked ladder for Digimon Alysion players.">
+<title>Tamer League</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#/">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+        <path d="M16 2 29 9.5v13L16 30 3 22.5v-13Z" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M16 8 23 12v8l-7 4-7-4v-8Z" fill="currentColor" opacity=".35"/>
+        <path d="M16 8v16M9 12l14 8M23 12 9 20" stroke="currentColor" stroke-width="1.2" opacity=".7"/>
+      </svg>
+      <span id="site-name">Tamer League</span>
+    </a>
+    <nav id="nav" aria-label="Main"></nav>
+    <div id="auth"></div>
+  </div>
+</header>
+
+<main id="app"><p class="loading">Loading…</p></main>
+
+<dialog id="dlg"><div id="dlg-body"></div></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<footer class="foot">
+  <span id="foot-text">Fan-made community site. Not affiliated with or endorsed by the game's developers or publishers.</span>
+</footer>
+
+<script src="js/vendor/supabase.js"></script>
+<script src="js/config.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

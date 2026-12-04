@@ -1,0 +1,286 @@
+-- End-to-end tests for supabase/schema.sql. Run via tests/run.sh.
+\set ON_ERROR_STOP 1
+set client_min_messages = warning;
+
+-- 16 users: u(1) .. u(16)
+create function u(i int) returns uuid language sql immutable as
+$$ select ('00000000-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid $$;
+insert into auth.users (id, raw_user_meta_data)
+select u(i), jsonb_build_object('full_name', 'Player' || i, 'custom_claims', jsonb_build_object('global_name', 'Tamer' || i))
+from generate_series(1, 16) i;
+
+create function login(i int) returns void language sql as
+$$ select set_config('request.jwt.claim.sub', u(i)::text, false) $$;
+
+-- Play every open match of a tournament until it completes.
+-- mode 'seed': lower seed wins. 'upset': higher seed wins. Both players report the same score.
+create function play_all(p_tid bigint, mode text) returns int language plpgsql as $$
+declare m record; s1 int; s2 int; n int := 0; seed1 int; seed2 int; need int;
+begin
+  loop
+    select * into m from matches where tournament_id = p_tid and status = 'ready' order by id limit 1;
+    exit when not found;
+    select seed into seed1 from participants where tournament_id = p_tid and user_id = m.p1;
+    select seed into seed2 from participants where tournament_id = p_tid and user_id = m.p2;
+    need := m.best_of / 2 + 1;
+    if mode = 'reset' and m.bracket = 'GF' then s1 := 0; s2 := need;          -- losers-bracket champ wins GF
+    elsif (mode in ('seed','reset')) = (seed1 < seed2) then s1 := need; s2 := need - 1;
+    else s1 := 0; s2 := need; end if;
+    perform set_config('request.jwt.claim.sub', m.p1::text, false);
+    perform report_match(m.id, s1, s2);
+    perform set_config('request.jwt.claim.sub', m.p2::text, false);
+    perform report_match(m.id, s1, s2);
+    n := n + 1;
+    if n > 500 then raise exception 'runaway'; end if;
+  end loop;
+  return n;
+end $$;
+
+create function placements(p_tid bigint) returns text language sql as $$
+  select string_agg(seed || ':' || placement, ' ' order by seed) from participants where tournament_id = p_tid
+$$;
+
+\echo '== Profiles created from Discord metadata'
+do $$ begin
+  assert (select count(*) from profiles) = 16;
+  assert (select username from profiles where id = u(1)) = 'Tamer1';
+  assert (select count(*) from ratings where rating = 1500 and rd = 350) = 16;
+end $$;
+
+\echo '== Glicko-2 matches Glickman paper example (1464.06 / 151.52 / 0.05999)'
+do $$ declare g record; begin
+  select * into g from glicko2(1500, 200, 0.06, array[1400,1550,1700], array[30,100,300], array[1,0,0]);
+  raise notice '% % %', g.new_r, g.new_rd, g.new_vol;
+  assert abs(g.new_r - 1464.06) < 0.05, 'rating ' || g.new_r;
+  assert abs(g.new_rd - 151.52) < 0.05, 'rd ' || g.new_rd;
+  assert abs(g.new_vol - 0.05999) < 0.00001, 'vol ' || g.new_vol;
+end $$;
+
+\echo '== Permissions'
+update profiles set role = 'admin' where id = u(1);
+update profiles set role = 'organizer' where id = u(2);
+set role authenticated;
+select login(3);
+do $$ begin
+  begin perform create_tournament('Nope', null, 'swiss', 3); assert false, 'player created tournament';
+  exception when raise_exception then null; end;
+  begin insert into matches (bracket, best_of) values ('CH', 1); assert false, 'direct insert allowed';
+  exception when insufficient_privilege then null; end;
+  begin update profiles set role = 'admin' where id = u(3); assert false, 'role escalation';
+  exception when insufficient_privilege then null; end;
+  begin perform set_role(u(3), 'admin'); assert false, 'set_role as player';
+  exception when raise_exception then null; end;
+  begin perform finalize_match(1, 2, 0); assert false, 'internal fn callable';
+  exception when insufficient_privilege then null; end;
+  begin perform apply_rating(1); assert false, 'internal fn callable';
+  exception when insufficient_privilege then null; end;
+end $$;
+update profiles set username = 'Renamed3', ign = 'Agumon3' where id = u(3);
+update profiles set username = 'Hacked' where id = u(4);   -- RLS: affects 0 rows
+do $$ begin
+  assert (select username from profiles where id = u(3)) = 'Renamed3';
+  assert (select username from profiles where id = u(4)) = 'Tamer4';
+end $$;
+reset role;
+
+-- helper: organizer u2 creates a tournament, players 3..(2+n) join, starts it
+create function setup_t(p_format text, p_n int, p_bo int default 3, p_rated boolean default true) returns bigint
+language plpgsql as $$
+declare tid bigint; i int;
+begin
+  perform login(2);
+  tid := create_tournament('Test ' || p_format, 'desc', p_format, p_bo, null, p_rated, 3, 0, 3,
+                           array[100,70,50,40,30,20,10,5], null, 'S1', null);
+  for i in 3 .. 2 + p_n loop perform login(i); perform join_tournament(tid); end loop;
+  perform login(2);
+  perform start_tournament(tid, 'rating');
+  return tid;
+end $$;
+
+\echo '== Single elimination, 5 players (3 byes)'
+set role authenticated;
+do $$ declare tid bigint := setup_t('single_elim', 5); played int; begin
+  assert (select count(*) from matches where tournament_id = tid) = 7;
+  assert (select count(*) from matches where tournament_id = tid and status = 'walkover') = 3;
+  played := play_all(tid, 'seed');
+  assert played = 4, 'played ' || played;
+  assert (select status from tournaments where id = tid) = 'completed';
+  raise notice 'SE placements (seed:place) %', placements(tid);
+  assert placements(tid) = '1:1 2:2 3:3 4:3 5:5', placements(tid);
+  assert (select points_awarded from participants where tournament_id = tid and seed = 1) = 100;
+  assert (select points_awarded from participants where tournament_id = tid and seed = 3) = 50;
+  -- 4 rated matches -> 8 history rows; walkovers unrated
+  assert (select count(*) from rating_history h join matches m on m.id = h.match_id where m.tournament_id = tid) = 8;
+end $$;
+
+\echo '== Double elimination, 6 players, favourites win (no reset)'
+do $$ declare tid bigint := setup_t('double_elim', 6); begin
+  perform play_all(tid, 'seed');
+  assert (select status from tournaments where id = tid) = 'completed';
+  assert (select status from matches where tournament_id = tid and bracket = 'GR') = 'dead';
+  raise notice 'DE placements %', placements(tid);
+  assert placements(tid) = '1:1 2:2 3:3 4:4 5:5 6:5', placements(tid);
+end $$;
+
+\echo '== Double elimination, 8 players, upsets'
+do $$ declare tid bigint := setup_t('double_elim', 8); gr matches; begin
+  perform play_all(tid, 'upset');
+  assert (select status from tournaments where id = tid) = 'completed';
+  select * into gr from matches where tournament_id = tid and bracket = 'GR';
+  raise notice 'DE upset placements %, GR status %', placements(tid), gr.status;
+  -- every player appears with a placement, exactly one champion and one runner-up
+  assert (select count(*) from participants where tournament_id = tid and placement = 1) = 1;
+  assert (select count(*) from participants where tournament_id = tid and placement = 2) = 1;
+  assert (select count(*) from participants where tournament_id = tid and placement is null) = 0;
+  -- each player loses at most twice, champion at most once
+  assert not exists (select 1 from participants p where tournament_id = tid and
+    (select count(*) from matches where tournament_id = tid and loser = p.user_id) > 2);
+end $$;
+
+\echo '== Double elimination, 8 players: losers-bracket champion wins GF -> reset played'
+do $$ declare tid bigint := setup_t('double_elim', 8); gf matches; gr matches; begin
+  perform play_all(tid, 'reset');
+  select * into gf from matches where tournament_id = tid and bracket = 'GF';
+  select * into gr from matches where tournament_id = tid and bracket = 'GR';
+  assert gr.status = 'completed', 'GR ' || gr.status;
+  assert gr.p1 = gf.winner and gr.p2 = gf.loser;
+  -- seed 1 (WB champ) lost GF, then won the reset -> champion; seed 2 runner-up
+  raise notice 'DE reset placements %', placements(tid);
+  assert placements(tid) = '1:1 2:2 3:3 4:4 5:5 6:5 7:7 8:7', placements(tid);
+end $$;
+
+\echo '== Single + double elimination, sizes 3..14 x 3 result patterns, always complete with sane placements'
+do $$ declare n int; tid bigint; mode text; begin
+  foreach mode in array array['seed','upset','reset'] loop
+    for n in 3 .. 14 loop
+      tid := setup_t('double_elim', n, 1, false);
+      perform play_all(tid, mode);
+      assert (select status from tournaments where id = tid) = 'completed', 'DE n=' || n || ' ' || mode;
+      assert (select count(*) from participants where tournament_id = tid and placement = 1) = 1;
+      assert not exists (select 1 from participants p where tournament_id = tid and
+        (select count(*) from matches where tournament_id = tid and loser = p.user_id) > 2), 'triple loss n=' || n;
+      assert not exists (select 1 from participants p where tournament_id = tid and p.placement > 1 and
+        (select count(*) from matches where tournament_id = tid and loser = p.user_id) < 2
+        and not (p.placement = 2)), 'eliminated with <2 losses n=' || n;
+      tid := setup_t('single_elim', n, 1, false);
+      perform play_all(tid, mode);
+      assert (select status from tournaments where id = tid) = 'completed', 'SE n=' || n;
+    end loop;
+  end loop;
+end $$;
+
+\echo '== Round robin, 5 players'
+do $$ declare tid bigint := setup_t('round_robin', 5); s record; begin
+  assert (select count(*) from matches where tournament_id = tid) = 10;
+  -- every pair exactly once
+  assert (select count(distinct (least(p1::text,p2::text), greatest(p1::text,p2::text))) from matches where tournament_id = tid) = 10;
+  perform play_all(tid, 'seed');
+  assert (select status from tournaments where id = tid) = 'completed';
+  raise notice 'RR placements %', placements(tid);
+  assert placements(tid) = '1:1 2:2 3:3 4:4 5:5';
+  select * into s from standings(tid) where rank = 1;
+  assert s.wins = 4 and s.points = 12, 'standings ' || s::text;
+end $$;
+
+\echo '== Swiss, 7 players (byes, auto rounds)'
+do $$ declare tid bigint := setup_t('swiss', 7); begin
+  assert (select swiss_rounds from tournaments where id = tid) = 3;
+  perform play_all(tid, 'seed');
+  assert (select status from tournaments where id = tid) = 'completed';
+  assert (select count(*) from matches where tournament_id = tid and p2 is null) = 3, 'one bye per round';
+  assert (select count(distinct p1) from matches where tournament_id = tid and p2 is null) = 3, 'no double bye';
+  -- no rematches in a 7-player, 3-round swiss
+  assert (select count(*) from matches where tournament_id = tid and p2 is not null)
+       = (select count(distinct (least(p1::text,p2::text), greatest(p1::text,p2::text))) from matches where tournament_id = tid and p2 is not null);
+  raise notice 'Swiss placements %', placements(tid);
+  assert (select placement from participants where tournament_id = tid and seed = 1) = 1;
+end $$;
+
+\echo '== Reporting rules, disputes, resolution'
+do $$ declare tid bigint; m matches; r text; begin
+  perform login(2);
+  tid := create_tournament('Dispute cup', null, 'single_elim', 3);
+  perform login(3); perform join_tournament(tid);
+  perform login(4); perform join_tournament(tid);
+  perform login(5);
+  begin perform start_tournament(tid); assert false, 'non-TO started';
+  exception when raise_exception then null; end;
+  perform login(2); perform start_tournament(tid, 'random');
+  select * into m from matches where tournament_id = tid;
+  assert m.status = 'ready';
+
+  perform login(5);
+  begin perform report_match(m.id, 2, 0); assert false, 'outsider reported';
+  exception when raise_exception then null; end;
+
+  perform set_config('request.jwt.claim.sub', m.p1::text, false);
+  begin perform report_match(m.id, 3, 0); assert false, 'bad score accepted';
+  exception when raise_exception then null; end;
+  begin perform report_match(m.id, 2, 2); assert false, 'bad score accepted';
+  exception when raise_exception then null; end;
+  r := report_match(m.id, 2, 1); assert r = 'awaiting_opponent', r;
+  perform set_config('request.jwt.claim.sub', m.p2::text, false);
+  r := report_match(m.id, 1, 2); assert r = 'disputed', r;
+  assert (select status from matches where id = m.id) = 'disputed';
+
+  perform set_config('request.jwt.claim.sub', m.p1::text, false);
+  begin perform resolve_match(m.id, 2, 0); assert false, 'player resolved';
+  exception when raise_exception then null; end;
+
+  perform login(2);
+  perform resolve_match(m.id, 0, 2);
+  assert (select winner from matches where id = m.id) = m.p2;
+  assert (select status from tournaments where id = tid) = 'completed';
+  begin perform report_match(m.id, 2, 0); assert false, 'reported closed match';
+  exception when raise_exception then null; end;
+end $$;
+
+\echo '== Challenges'
+do $$ declare c bigint; r_before double precision; begin
+  perform login(10);
+  begin perform create_challenge(u(10)); assert false, 'self challenge';
+  exception when raise_exception then null; end;
+  c := create_challenge(u(11), 1);
+  perform login(11);
+  perform report_match(c, 0, 1);              -- 11 reports own win
+  perform login(10);
+  begin perform cancel_challenge(c); assert false, 'cancel after opponent report';
+  exception when raise_exception then null; end;
+  select rating into r_before from ratings where user_id = u(11);
+  perform report_match(c, 0, 1);
+  assert (select status from matches where id = c) = 'completed';
+  assert (select rating from ratings where user_id = u(11)) > r_before;
+
+  c := create_challenge(u(12), 3);
+  perform cancel_challenge(c);
+  assert (select status from matches where id = c) = 'cancelled';
+end $$;
+
+\echo '== Admin role management'
+do $$ begin
+  perform login(1);
+  perform set_role(u(5), 'organizer');
+  assert (select role from profiles where id = u(5)) = 'organizer';
+  begin perform set_role(u(1), 'player'); assert false, 'self demote';
+  exception when raise_exception then null; end;
+end $$;
+
+\echo '== Anonymous visitors can read but not write'
+reset role;
+set role anon;
+select set_config('request.jwt.claim.sub', '', false);
+do $$ begin
+  assert (select count(*) from leaderboard) > 0;
+  assert (select count(*) from season_points) > 0;
+  begin perform join_tournament(1); assert false, 'anon joined';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
+\echo '== Inactivity inflates RD'
+do $$ begin
+  assert abs(inflated_rd(50, 0.06, now() - interval '70 days') - 173.7178 * sqrt((50/173.7178)^2 + 10*0.0036)) < 1e-9;
+  assert inflated_rd(50, 0.06, now() - interval '3 days') = 50;
+end $$;
+
+\echo 'ALL TESTS PASSED'

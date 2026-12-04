@@ -1,0 +1,151 @@
+// Browser test against tests/dev-server.mjs + demo seed. Usage: node tests/ui.cjs [outdir]
+const { chromium } = require('playwright');
+const path = require('path');
+const BASE = process.env.BASE || 'http://localhost:8787';
+const OUT = process.argv[2] || path.join(__dirname, 'shots');
+require('fs').mkdirSync(OUT, { recursive: true });
+
+const uid = (i) => '00000000-0000-0000-0000-' + String(i).padStart(12, '0');
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+function session(i) {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const token = `${b64({ alg: 'HS256' })}.${b64({ sub: uid(i), role: 'authenticated', exp, aud: 'authenticated' })}.sig`;
+  return { access_token: token, refresh_token: 'r', token_type: 'bearer', expires_in: 3600, expires_at: exp,
+    user: { id: uid(i), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} } };
+}
+
+const errors = [];
+let browser;
+async function pageAs(i, opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, ...opts });
+  if (i) await ctx.addInitScript((s) => { if (location.protocol === 'http:') localStorage.setItem('sb-localhost-auth-token', s); }, JSON.stringify(session(i)));
+  const page = await ctx.newPage();
+  page.on('console', (m) => { if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)/.test(m.text())) errors.push(`[u${i}] ${m.text()}`); });
+  page.on('pageerror', (e) => errors.push(`[u${i}] pageerror ${e.stack}`));
+  return page;
+}
+async function go(page, hash) {
+  if (page.url().startsWith(BASE)) await page.goto('about:blank');   // force a fresh load even for the same hash
+  await page.goto(`${BASE}/${hash}`);
+  await page.waitForFunction(() => !document.querySelector('#app .loading'));
+  await page.waitForTimeout(150);
+}
+const shot = (page, name, full = true) => page.screenshot({ path: path.join(OUT, name + '.png'), fullPage: full });
+function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console.log('ok -', msg); }
+
+(async () => {
+  browser = await chromium.launch();
+
+  // anonymous
+  let p = await pageAs(null);
+  await go(p, '#/');
+  expect(await p.isVisible('#signin'), 'anonymous sees Discord sign-in');
+  expect((await p.locator('.tc').count()) >= 3, 'home lists open/live tournaments');
+  await shot(p, '01-home-anon', false);
+  await go(p, '#/t/1');
+  expect((await p.locator('.placements li').count()) === 10, 'finished DE shows 10 placements');
+  await shot(p, '02-double-elim-finished');
+  await go(p, '#/ladder');
+  expect((await p.locator('.lb tbody tr').count()) >= 10, 'ladder lists rated players');
+  await shot(p, '03-ladder');
+  await go(p, '#/ladder/points');
+  expect(await p.locator('#season').isVisible(), 'season points selector');
+  await p.close();
+
+  // organizer creates a tournament through the form
+  const org = await pageAs(2);
+  await go(org, '#/tournaments/new');
+  await org.fill('input[name=name]', 'UI Test Cup');
+  await org.fill('textarea[name=description]', 'Created by the browser test.');
+  await org.selectOption('select[name=format]', 'swiss');
+  expect(await org.isVisible('#league'), 'league points fieldset shows for swiss');
+  await org.selectOption('select[name=format]', 'single_elim');
+  await org.selectOption('select[name=best_of]', '1');
+  await org.click('button[type=submit]');
+  await org.waitForURL(/#\/t\/\d+$/);
+  const tid = org.url().match(/#\/t\/(\d+)/)[1];
+  await org.waitForSelector('.t-title h1');
+  expect((await org.textContent('.t-title h1')) === 'UI Test Cup', `tournament ${tid} created via form`);
+
+  // three players join through the UI
+  for (const i of [3, 4, 5]) {
+    const pl = await pageAs(i);
+    await go(pl, `#/t/${tid}`);
+    await pl.click('#join');
+    await pl.waitForSelector('#leave');
+    await pl.close();
+  }
+  await go(org, `#/t/${tid}`);
+  expect((await org.locator('.plist li').count()) === 3, 'three players registered');
+  await shot(org, '04-registration-organizer');
+  await org.click('#start');
+  await org.waitForSelector('.bk');
+  expect((await org.locator('.bk-col').count()) === 2, 'bracket of 2 rounds generated');
+
+  // a player reports, opponent confirms
+  const ready = await org.evaluate(async (t) => {
+    const r = await fetch(`/rest/v1/matches?select=id,p1,p2&tournament_id=eq.${t}&status=eq.ready`);
+    return (await r.json())[0];
+  }, tid);
+  const idx = (u) => parseInt(u.slice(-12), 10);
+  const a = await pageAs(idx(ready.p1));
+  await go(a, '#/matches');
+  await a.click(`[data-act=report][data-id="${ready.id}"]`);
+  await a.click('.opt >> text=I won 1–0');
+  await a.waitForSelector('#toast.show');
+  expect((await a.textContent('#toast')).includes('Waiting for your opponent'), 'first report awaits opponent');
+  await a.waitForTimeout(400);
+  await shot(a, '05-my-matches');
+  const b = await pageAs(idx(ready.p2));
+  await go(b, `#/t/${tid}`);
+  expect((await b.textContent('.panel.yours')).includes('reported 1–0'), 'opponent sees pending report');
+  await b.click(`.panel.yours [data-act=report][data-id="${ready.id}"]`);
+  await b.click('.opt >> text=I lost 0–1');
+  await b.waitForSelector('#toast.show');
+  expect((await b.textContent('#toast')).includes('confirmed'), 'matching reports confirm the match');
+  await go(b, `#/t/${tid}`);
+  expect((await b.locator('.mc-completed').count()) >= 1, 'bracket shows completed match');
+
+  // organizer resolves the dispute in tournament 4
+  await go(org, '#/t/4');
+  expect(await org.isVisible('.manage .warn'), 'organizer sees dispute warning');
+  await shot(org, '06-single-elim-dispute');
+  await org.click('.mc-disputed [data-act=resolve]');
+  await org.locator('.opt').first().click();
+  await org.waitForSelector('#toast.show');
+  await go(org, '#/t/4');
+  expect((await org.locator('.mc-disputed').count()) === 0, 'dispute resolved by organizer');
+
+  // swiss live + profile + admin
+  await go(org, '#/t/3');
+  expect((await org.locator('.tbl tbody tr').count()) === 13, 'swiss standings list 13 players');
+  await shot(org, '07-swiss-live');
+  const adm = await pageAs(1);
+  await go(adm, `#/p/${uid(3)}`);
+  expect(await adm.isVisible('#challenge'), 'challenge button on other profile');
+  await shot(adm, '08-profile');
+  await go(adm, '#/admin');
+  await adm.selectOption(`select[data-user="${uid(6)}"]`, 'organizer');
+  await adm.waitForSelector('#toast.show');
+  expect((await adm.textContent('#toast')).includes('Role updated'), 'admin changes a role');
+
+  // players can't reach admin tools
+  const plain = await pageAs(7);
+  await go(plain, '#/admin');
+  expect((await plain.textContent('#app')).includes('Admins only'), 'admin page hidden from players');
+  await go(plain, '#/tournaments/new');
+  expect((await plain.textContent('#app')).includes('Organizer role needed'), 'create page gated');
+
+  // mobile
+  const mob = await pageAs(2, { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+  for (const [h, n] of [['#/', '09-mobile-home'], ['#/t/1', '10-mobile-bracket'], ['#/t/3', '11-mobile-swiss'], ['#/ladder', '12-mobile-ladder']]) {
+    await go(mob, h);
+    const over = await mob.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(over <= 0, `no horizontal overflow on mobile ${h} (${over}px)`);
+    await shot(mob, n, h !== '#/t/1');
+  }
+
+  await browser.close();
+  if (errors.length) { console.log('CONSOLE ERRORS:\n' + errors.join('\n')); process.exit(1); }
+  console.log('UI TESTS PASSED');
+})().catch(async (e) => { console.error(e.message); if (errors.length) console.log(errors.join('\n')); await browser?.close(); process.exit(1); });

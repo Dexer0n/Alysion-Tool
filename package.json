@@ -1,0 +1,12 @@
+{
+  "name": "tamer-league",
+  "private": true,
+  "description": "Community tournaments and Glicko-2 ladder (static site + Supabase)",
+  "scripts": {
+    "test:db": "bash tests/run.sh",
+    "dev": "node tests/dev-server.mjs"
+  },
+  "devDependencies": {
+    "pg": "^8.13.0"
+  }
+}

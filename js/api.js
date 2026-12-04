@@ -1,0 +1,144 @@
+// Data access. Every write goes through a database function (rpc) except own-profile edits.
+let sb = null;
+const profileCache = new Map();
+
+export function init(cfg) {
+  sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+    auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
+  });
+  return sb;
+}
+export const auth = () => sb.auth;
+
+function ok({ data, error }) {
+  if (error) throw new Error(error.message || 'Request failed');
+  return data;
+}
+
+export const rpc = async (fn, args = {}) => ok(await sb.rpc(fn, args));
+
+export function signIn() {
+  return sb.auth.signInWithOAuth({
+    provider: 'discord',
+    options: { redirectTo: location.origin + location.pathname, scopes: 'identify' },
+  });
+}
+export const signOut = () => sb.auth.signOut();
+
+// ---- profiles & ratings ----------------------------------------------------
+
+const uniq = (ids) => [...new Set(ids.filter(Boolean))];
+
+export async function profiles(ids) {
+  const need = uniq(ids).filter((id) => !profileCache.has(id));
+  if (need.length) {
+    const rows = ok(await sb.from('profiles').select('id,username,ign,avatar_url,role').in('id', need));
+    rows.forEach((r) => profileCache.set(r.id, r));
+  }
+  const out = {};
+  uniq(ids).forEach((id) => { out[id] = profileCache.get(id); });
+  return out;
+}
+export function forgetProfile(id) { profileCache.delete(id); }
+
+export async function profile(id) {
+  profileCache.delete(id);
+  return (await profiles([id]))[id] || null;
+}
+
+export async function ratings(ids) {
+  const list = uniq(ids);
+  if (!list.length) return {};
+  const rows = ok(await sb.from('ratings').select('user_id,rating,rd,games,wins,losses').in('user_id', list));
+  return Object.fromEntries(rows.map((r) => [r.user_id, r]));
+}
+
+export async function updateProfile(id, fields) {
+  ok(await sb.from('profiles').update(fields).eq('id', id));
+  profileCache.delete(id);
+}
+
+export async function allProfiles() {
+  const rows = ok(await sb.from('profiles').select('id,username,ign,avatar_url,role,created_at').order('username').limit(1000));
+  rows.forEach((r) => profileCache.set(r.id, r));
+  return rows;
+}
+
+// ---- tournaments -------------------------------------------------------------
+
+export async function tournaments(statuses, limit = 50) {
+  let q = sb.from('tournaments')
+    .select('id,name,format,best_of,status,season,starts_at,max_players,organizer_id,created_at,completed_at,rated');
+  if (statuses) q = q.in('status', statuses);
+  return ok(await q.order('created_at', { ascending: false }).limit(limit));
+}
+
+export async function participantCounts(tids) {
+  if (!tids.length) return {};
+  const rows = ok(await sb.from('participants').select('tournament_id').in('tournament_id', tids));
+  const c = {};
+  rows.forEach((r) => { c[r.tournament_id] = (c[r.tournament_id] || 0) + 1; });
+  return c;
+}
+
+export async function tournament(id) {
+  const t = ok(await sb.from('tournaments').select('*').eq('id', id).maybeSingle());
+  if (!t) return null;
+  const [parts, matches] = await Promise.all([
+    sb.from('participants').select('user_id,seed,placement,points_awarded,joined_at').eq('tournament_id', id).order('joined_at').then(ok),
+    sb.from('matches').select('*').eq('tournament_id', id).order('id').then(ok),
+  ]);
+  const open = matches.filter((m) => m.status === 'ready' || m.status === 'disputed').map((m) => m.id);
+  const reports = open.length
+    ? ok(await sb.from('match_reports').select('match_id,reporter,p1_score,p2_score').in('match_id', open))
+    : [];
+  const standings = (t.format === 'round_robin' || t.format === 'swiss') && t.status !== 'registration'
+    ? await rpc('standings', { p_tid: id })
+    : [];
+  return { t, parts, matches, reports, standings };
+}
+
+// ---- matches -----------------------------------------------------------------
+
+export async function playerMatches(uid, statuses, limit = 30) {
+  return ok(await sb.from('matches').select('*')
+    .or(`p1.eq.${uid},p2.eq.${uid}`)
+    .in('status', statuses)
+    .order('id', { ascending: false })
+    .limit(limit));
+}
+
+export async function recentResults(limit = 8) {
+  return ok(await sb.from('matches').select('*').eq('status', 'completed')
+    .order('completed_at', { ascending: false }).limit(limit));
+}
+
+export async function reportsFor(matchIds) {
+  if (!matchIds.length) return [];
+  return ok(await sb.from('match_reports').select('match_id,reporter,p1_score,p2_score').in('match_id', matchIds));
+}
+
+export async function tournamentNames(ids) {
+  const list = uniq(ids);
+  if (!list.length) return {};
+  const rows = ok(await sb.from('tournaments').select('id,name').in('id', list));
+  return Object.fromEntries(rows.map((r) => [r.id, r.name]));
+}
+
+// ---- ladder ------------------------------------------------------------------
+
+export async function leaderboard(limit = 200) {
+  return ok(await sb.from('leaderboard').select('*').order('rating', { ascending: false }).limit(limit));
+}
+
+export async function seasonPoints() {
+  return ok(await sb.from('season_points').select('*').order('points', { ascending: false }).limit(1000));
+}
+
+export async function playerHistory(uid) {
+  const [hist, placements] = await Promise.all([
+    sb.from('rating_history').select('rating_after,created_at').eq('user_id', uid).order('created_at').limit(500).then(ok),
+    sb.from('participants').select('tournament_id,placement,points_awarded').eq('user_id', uid).order('joined_at', { ascending: false }).limit(50).then(ok),
+  ]);
+  return { hist, placements };
+}

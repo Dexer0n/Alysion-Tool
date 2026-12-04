@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Usage: tests/run.sh  (needs a local Postgres; PGHOST/PGPORT/PGUSER may be set)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dropdb --if-exists tl_test && createdb tl_test
+P="psql -X -q -v ON_ERROR_STOP=1 -d tl_test"
+$P -f tests/supabase_stub.sql
+$P -f supabase/schema.sql
+$P -f tests/test.sql

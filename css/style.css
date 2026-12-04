@@ -163,6 +163,9 @@ dialog::backdrop { background: rgba(3, 6, 15, .7); }
 .tc:hover { border-color: var(--cyan-d); text-decoration: none; transform: translateY(-2px); }
 .tc h3 { margin: 6px 0 0; font-size: 19px; }
 .tc p { margin: 0; }
+.tc-wrap { display: flex; flex-direction: column; gap: 6px; }
+.tc-wrap .tc { flex: 1; }
+.tc-wrap .btn { align-self: flex-end; }
 .tc-top { display: flex; gap: 6px; flex-wrap: wrap; }
 .tc-foot { margin-top: auto; padding-top: 10px; display: flex; justify-content: space-between; color: var(--mute); font-size: 13px; }
 

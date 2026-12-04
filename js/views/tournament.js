@@ -112,16 +112,6 @@ export default async function tournamentView(el, [id], { state }) {
       <button class="btn danger sm" id="cancel">Cancel tournament</button></div>`;
   }
 
-  if (isAdmin() && t.status === 'cancelled' && 'hidden_at' in t) {
-    manage = t.hidden_at
-      ? `<div class="panel manage"><h3>Admin tools</h3>
-          <p class="hint">Removed from the tournament list on ${esc(fmtDate(t.hidden_at, false))}. Only admins see it there; direct links still work.</p>
-          <button class="btn sm" id="unhide">Restore to the list</button></div>`
-      : `<div class="panel manage"><h3>Admin tools</h3>
-          <p class="hint">Hides this cancelled tournament from the tournament list for everyone. Its results and any rating changes are kept, and you can restore it.</p>
-          <button class="btn danger sm" id="hide">Remove from the list</button></div>`;
-  }
-
   // ---- your deck
   let deckPanel = '';
   if (decks !== null && joined && t.status === 'registration') {
@@ -194,15 +184,6 @@ export default async function tournamentView(el, [id], { state }) {
       try { await api.rpc('cancel_tournament', { p_tid: t.id }); dlg.close(); toast('Tournament cancelled.'); refresh(); } catch (err) { fail(err); }
     }));
   });
-  const setHidden = async (hidden) => {
-    try {
-      await api.rpc('set_tournament_hidden', { p_tid: t.id, p_hidden: hidden });
-      toast(hidden ? 'Tournament removed from the list.' : 'Tournament restored to the list.');
-      if (hidden) location.hash = '#/tournaments'; else refresh();
-    } catch (err) { fail(err); }
-  };
-  el.querySelector('#hide')?.addEventListener('click', () => setHidden(true));
-  el.querySelector('#unhide')?.addEventListener('click', () => setHidden(false));
   el.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try { await api.rpc('remove_participant', { p_tid: t.id, p_user: b.dataset.remove }); refresh(); } catch (err) { fail(err); b.disabled = false; }

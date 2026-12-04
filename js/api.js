@@ -68,7 +68,7 @@ export async function allProfiles() {
 
 export async function tournaments(statuses, limit = 50) {
   let q = sb.from('tournaments')
-    .select('*');   // '*' so hidden_at (migration 005) is included once it exists
+    .select('id,name,format,best_of,status,season,starts_at,max_players,organizer_id,created_at,completed_at,rated');
   if (statuses) q = q.in('status', statuses);
   return ok(await q.order('created_at', { ascending: false }).limit(limit));
 }
@@ -79,6 +79,13 @@ export async function participantCounts(tids) {
   const c = {};
   rows.forEach((r) => { c[r.tournament_id] = (c[r.tournament_id] || 0) + 1; });
   return c;
+}
+
+/** Ids of the given tournaments that have at least one played game (a completed match). */
+export async function playedTournaments(tids) {
+  if (!tids.length) return new Set();
+  const rows = ok(await sb.from('matches').select('tournament_id').in('tournament_id', tids).eq('status', 'completed'));
+  return new Set(rows.map((r) => r.tournament_id));
 }
 
 export async function tournament(id) {

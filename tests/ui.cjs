@@ -198,30 +198,25 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   await go(nonAdmin, '#/admin/players');
   expect((await nonAdmin.textContent('#app')).includes('Admins only'), 'analytics hidden from organizers');
 
-  // admin removes a cancelled tournament from the list (migration 005)
+  // admin deletes a cancelled tournament with no games from the list (migration 005)
   await go(adm, '#/tournaments/new');
   await adm.fill('input[name=name]', 'Cancelled Cup');
   await adm.click('button[type=submit]');
   await adm.waitForURL(/#\/t\/\d+$/);
   const ctid = adm.url().match(/#\/t\/(\d+)/)[1];
   await adm.waitForSelector('#cancel');
-  expect(!(await adm.isVisible('#hide')), 'no remove button before cancelling');
   await adm.click('#cancel');
   await adm.click('dialog #yes');
-  await adm.waitForSelector('#hide');
-  await adm.click('#hide');
-  await adm.waitForURL(/#\/tournaments$/);
-  await adm.waitForSelector('text=Removed (only admins see these)');
-  expect((await adm.locator(`a[href="#/t/${ctid}"]`).count()) === 1, 'admin sees removed tournament under Removed');
+  await adm.waitForSelector('.badge, .chip');
   await go(org, '#/tournaments');
-  expect((await org.locator(`a[href="#/t/${ctid}"]`).count()) === 0 && !(await org.isVisible('text=Removed')), 'removed tournament hidden from others');
-  await go(org, `#/t/${ctid}`);
-  expect(!(await org.isVisible('#unhide')) && !(await org.isVisible('#hide')), 'only admins get remove/restore');
-  await go(adm, `#/t/${ctid}`);
-  await adm.click('#unhide');
-  await adm.waitForSelector('#hide');
-  await go(org, '#/tournaments');
-  expect((await org.locator(`a[href="#/t/${ctid}"]`).count()) === 1, 'restored tournament back in the list');
+  expect((await org.locator(`a[href="#/t/${ctid}"]`).count()) === 1 && (await org.locator('[data-del]').count()) === 0, 'organizers get no delete button');
+  await go(adm, '#/tournaments');
+  expect((await adm.locator(`[data-del="${ctid}"]`).count()) === 1, 'admin sees delete on a cancelled tournament without games');
+  await adm.click(`[data-del="${ctid}"]`);
+  await adm.click('dialog #yes');
+  await adm.waitForSelector('#toast.show');
+  await go(adm, '#/tournaments');
+  expect((await adm.locator(`a[href="#/t/${ctid}"]`).count()) === 0, 'tournament deleted from the list');
 
   // privacy page
   const anon = await pageAs(null);

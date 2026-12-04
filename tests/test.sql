@@ -482,22 +482,45 @@ do $$ begin
 end $$;
 reset role;
 
-\echo '== Removing cancelled tournaments (migration 005)'
+\echo '== Deleting cancelled tournaments (migration 005)'
 set role authenticated;
 select login(2);
-do $$ declare tid bigint; begin
-  tid := create_tournament('Removable', null, 'single_elim', 1);
-  begin perform set_tournament_hidden(tid, true); assert false, 'organizer hid a tournament';
+do $$ declare tid bigint; t2 bigint; m bigint; begin
+  -- cancelled during registration, with players and a deck
+  tid := create_tournament('Deletable', null, 'single_elim', 1);
+  perform login(5); perform join_tournament(tid); perform set_deck(tid, 'Test deck');
+  perform login(2);
+  begin perform delete_tournament(tid); assert false, 'organizer deleted a tournament';
   exception when raise_exception then null; end;
   perform login(1);
-  begin perform set_tournament_hidden(tid, true); assert false, 'hid a tournament that is not cancelled';
+  begin perform delete_tournament(tid); assert false, 'deleted a tournament that is not cancelled';
   exception when raise_exception then null; end;
   perform cancel_tournament(tid);
-  perform set_tournament_hidden(tid, true);
-  assert (select hidden_at from tournaments where id = tid) is not null, 'not hidden';
-  perform set_tournament_hidden(tid, false);
-  assert (select hidden_at from tournaments where id = tid) is null, 'not restored';
-  begin update tournaments set hidden_at = now() where id = tid; assert false, 'direct update';
+  perform delete_tournament(tid);
+  assert not exists (select 1 from tournaments where id = tid), 'not deleted';
+  -- started with a bye (walkover) but nothing played: deletable, bracket goes with it
+  t2 := create_tournament('Started, unplayed', null, 'single_elim', 1);
+  perform login(5); perform join_tournament(t2);
+  perform login(6); perform join_tournament(t2);
+  perform login(7); perform join_tournament(t2);
+  perform login(1); perform start_tournament(t2, 'random');
+  assert exists (select 1 from matches where tournament_id = t2 and status = 'walkover'), 'expected a bye';
+  perform cancel_tournament(t2);
+  perform delete_tournament(t2);
+  assert not exists (select 1 from matches where tournament_id = t2), 'bracket left behind';
+  -- a tournament with a played game can't be deleted
+  t2 := create_tournament('Played', null, 'single_elim', 1);
+  perform login(5); perform join_tournament(t2);
+  perform login(6); perform join_tournament(t2);
+  perform login(7); perform join_tournament(t2);
+  perform login(8); perform join_tournament(t2);
+  perform login(1); perform start_tournament(t2, 'random');
+  select id into m from matches where tournament_id = t2 and status = 'ready' limit 1;
+  perform resolve_match(m, 1, 0);
+  perform cancel_tournament(t2);
+  begin perform delete_tournament(t2); assert false, 'deleted a tournament with games';
+  exception when raise_exception then null; end;
+  begin delete from tournaments where id = t2; assert false, 'direct delete';
   exception when insufficient_privilege then null; end;
 end $$;
 reset role;

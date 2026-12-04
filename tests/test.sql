@@ -525,4 +525,126 @@ do $$ declare tid bigint; t2 bigint; m bigint; begin
 end $$;
 reset role;
 
+\echo '== Check-in (migration 006)'
+set role authenticated;
+select login(2);
+do $$ declare tid bigint; ok boolean; begin
+  tid := create_tournament('Check-in cup', null, 'single_elim', 1);
+  perform login(5); perform join_tournament(tid);
+  perform login(6); perform join_tournament(tid);
+  perform login(7); perform join_tournament(tid);
+  perform login(8); perform join_tournament(tid);
+  -- can't check in before it opens
+  perform login(5);
+  begin perform check_in(tid); assert false, 'checked in before opening'; exception when raise_exception then null; end;
+  begin perform set_checkin_open(tid, true); assert false, 'player opened check-in'; exception when raise_exception then null; end;
+  perform login(2); perform set_checkin_open(tid, true);
+  -- self check-in, undo, organizer checks a player in, players can't check others in
+  perform login(5); perform check_in(tid);
+  perform login(6); perform check_in(tid); perform check_in(tid, null, false);
+  perform login(8);
+  begin perform check_in(tid, u(7)); assert false, 'player checked in someone else'; exception when raise_exception then null; end;
+  begin perform check_in(tid, u(3)); assert false, 'organizer path for non-member'; exception when raise_exception then null; end;
+  -- only one checked in: start refused and nobody is removed
+  perform login(2);
+  begin perform start_tournament(tid, 'rating'); assert false, 'started with one checked in';
+  exception when raise_exception then null; end;
+  assert (select count(*) from participants where tournament_id = tid) = 4, 'players removed by failed start';
+  perform check_in(tid, u(7));
+  -- closing clears check-ins, reopening starts fresh
+  perform set_checkin_open(tid, false);
+  assert not exists (select 1 from participants where tournament_id = tid and checked_in_at is not null), 'close kept check-ins';
+  perform set_checkin_open(tid, true);
+  perform login(5); perform check_in(tid);
+  perform login(2); perform check_in(tid, u(7));
+  perform start_tournament(tid, 'rating');
+  assert (select array_agg(user_id order by user_id) from participants where tournament_id = tid) = array[u(5), u(7)], 'only checked-in players kept';
+  assert (select count(*) from matches where tournament_id = tid and status = 'ready') = 1;
+  perform login(5);
+  begin perform check_in(tid); assert false, 'check-in after start'; exception when raise_exception then null; end;
+  -- without check-in, start works as before
+  perform login(2);
+  tid := create_tournament('No check-in', null, 'single_elim', 1);
+  perform login(5); perform join_tournament(tid);
+  perform login(6); perform join_tournament(tid);
+  perform login(2); perform start_tournament(tid, 'rating');
+  assert (select count(*) from participants where tournament_id = tid) = 2;
+end $$;
+reset role;
+
+\echo '== Match deadlines (migration 006)'
+set role authenticated;
+select login(2);
+do $$ declare tid bigint; n int; begin
+  tid := create_tournament('Deadline cup', null, 'single_elim', 1);
+  perform login(5); perform join_tournament(tid);
+  perform login(6); perform join_tournament(tid);
+  perform login(7); perform join_tournament(tid);
+  perform login(8); perform join_tournament(tid);
+  perform login(2);
+  begin perform set_deadline(tid, now() + interval '1 day'); assert false, 'deadline before start'; exception when raise_exception then null; end;
+  perform start_tournament(tid, 'rating');
+  begin perform set_deadline(tid, now() - interval '1 hour'); assert false, 'deadline in the past'; exception when raise_exception then null; end;
+  n := set_deadline(tid, now() + interval '2 days');
+  assert n = 2, 'deadline applied to ' || n;
+  assert (select count(*) from matches where tournament_id = tid and deadline is not null) = 2, 'pending final got a deadline';
+  perform login(5);
+  begin perform set_deadline(tid, null); assert false, 'player set a deadline'; exception when raise_exception then null; end;
+  perform login(2);
+  assert set_deadline(tid, null) = 2;
+  assert not exists (select 1 from matches where tournament_id = tid and deadline is not null), 'not cleared';
+  begin update matches set deadline = now() where tournament_id = tid; assert false, 'direct update';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
+\echo '== Seasons and titles (migration 006)'
+set role authenticated;
+select login(2);
+do $$ declare t1 bigint; t2 bigint; i int; n int; begin
+  t1 := create_tournament('Season cup A', null, 'single_elim', 1, null, true, 3, 0, 3, array[10,6,4,4], null, 'Test S9', null);
+  t2 := create_tournament('Season cup B', null, 'single_elim', 1, null, true, 3, 0, 3, array[10,6,4,4], null, 'Test S9', null);
+  for i in 3..6 loop perform login(i); perform join_tournament(t1); perform join_tournament(t2); end loop;
+  perform login(2); perform start_tournament(t1, 'rating');
+  perform play_all(t1, 'seed');
+  -- not every tournament is finished yet
+  perform login(1);
+  begin perform close_season('Test S9'); assert false, 'closed with a live tournament'; exception when raise_exception then null; end;
+  perform login(2); perform start_tournament(t2, 'rating');
+  perform play_all(t2, 'seed');
+  -- organizers can't close seasons, nor close unnamed ones
+  begin perform close_season('Test S9'); assert false, 'organizer closed a season'; exception when raise_exception then null; end;
+  perform login(1);
+  begin perform close_season('All-time'); assert false, 'closed All-time'; exception when raise_exception then null; end;
+  begin perform close_season('Nope', 3); assert false, 'closed an empty season'; exception when raise_exception then null; end;
+  n := close_season(' Test S9 ', 2);
+  assert n >= 2, 'awards ' || n;
+  assert (select place from season_awards where season = 'Test S9' order by place, points desc limit 1) = 1;
+  assert (select count(*) from season_awards where season = 'Test S9' and place = 1) >= 1;
+  assert not exists (select 1 from season_awards where season = 'Test S9' and place > 2), 'too many titles';
+  -- the top finisher matches the season points table
+  assert (select user_id from season_awards where season = 'Test S9' and place = 1 limit 1)
+       = (select user_id from season_points where season = 'Test S9' order by points desc, best_placement limit 1), 'wrong champion';
+  begin perform close_season('Test S9'); assert false, 'closed twice'; exception when raise_exception then null; end;
+  -- closed seasons take no new tournaments
+  perform login(2);
+  begin perform create_tournament('Late', null, 'single_elim', 1, null, true, 3, 0, 3, '{}', null, 'Test S9', null);
+    assert false, 'tournament added to closed season'; exception when raise_exception then null; end;
+  -- direct writes are blocked; reopening removes titles
+  begin insert into season_awards values ('Test S9', u(2), 1, 999); assert false, 'direct award';
+  exception when insufficient_privilege then null; end;
+  begin perform reopen_season('Test S9'); assert false, 'organizer reopened'; exception when raise_exception then null; end;
+  perform login(1); perform reopen_season('Test S9');
+  assert not exists (select 1 from season_awards where season = 'Test S9'), 'titles kept after reopen';
+  perform close_season('Test S9', 3);
+end $$;
+reset role;
+set role anon; select set_config('request.jwt.claim.sub', '', false);
+do $$ begin
+  assert (select count(*) from season_awards) > 0, 'anon cannot read titles';
+  begin perform close_season('Test S9'); assert false, 'anon close'; exception when insufficient_privilege then null; end;
+  begin perform check_in(1); assert false, 'anon check-in'; exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
 \echo 'ALL TESTS PASSED'

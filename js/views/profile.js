@@ -10,9 +10,9 @@ export default async function profile(el, [id], { state }) {
   }
   // record, rating trend and match list: only for the player themselves and admins
   const priv = state.me?.id === id || isAdmin();
-  const [R, { hist, placements }, matches, decks, rec] = await Promise.all([
+  const [R, { hist, placements }, matches, decks, rec, awards] = await Promise.all([
     api.ratings([id]), api.playerHistory(id), priv ? api.playerMatches(id, ['completed'], 15) : [], api.playerDecks(id),
-    priv ? api.playerRecord(id) : null,
+    priv ? api.playerRecord(id) : null, api.seasonAwards(id),
   ]);
   const DK = Object.fromEntries((decks || []).map((d) => [d.tournament_id, d.deck]));
   const r = R[id];
@@ -21,6 +21,11 @@ export default async function profile(el, [id], { state }) {
   const own = state.me?.id === id;
   const deleted = !!p.deleted_at;
   const finished = placements.filter((x) => x.placement);
+  const wins = finished.filter((x) => x.placement === 1).length;
+  const titles = [
+    ...(awards || []).map((a) => `<span class="chip title${a.place === 1 ? ' gold' : ''}">${esc(a.season)} ${a.place === 1 ? 'Champion' : ordinal(a.place)}</span>`),
+    ...(wins ? [`<span class="chip title">${wins > 1 ? `${wins}× ` : ''}Tournament winner</span>`] : []),
+  ];
 
   el.innerHTML = `<section class="wrap">
     <div class="prof">
@@ -28,6 +33,7 @@ export default async function profile(el, [id], { state }) {
         <h1>${esc(p.username)}</h1>
         ${p.ign ? `<p class="muted">In game: <strong>${esc(p.ign)}</strong></p>` : ''}
         ${p.role !== 'player' ? `<span class="chip">${esc(p.role)}</span>` : ''}
+        ${titles.length ? `<div class="titles">${titles.join('')}</div>` : ''}
         ${deleted ? '<p class="muted small">This player deleted their account. Past results are kept without their details.</p>' : ''}
       </div></div>
       <div class="stats">

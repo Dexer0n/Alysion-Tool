@@ -1,10 +1,10 @@
 import * as api from '../api.js';
-import { esc, player, toast, fail, fmtDate, badge, FORMATS, rating } from '../ui.js';
-import { isAdmin } from '../app.js';
+import { esc, player, toast, fail, fmtDate, badge, FORMATS, rating, openDialog } from '../ui.js';
+import { isAdmin, refresh } from '../app.js';
 
 // value = what the database stores (lowercase), label = what people see
 const ROLES = [['player', 'Player'], ['organizer', 'Organizer'], ['admin', 'Admin']];
-const TABS = [['overview', 'Overview'], ['players', 'Players'], ['tournaments', 'Tournaments'], ['decks', 'Decks'], ['roles', 'Roles']];
+const TABS = [['overview', 'Overview'], ['players', 'Players'], ['tournaments', 'Tournaments'], ['decks', 'Decks'], ['seasons', 'Seasons'], ['roles', 'Roles']];
 
 // 'YYYY-MM-DD' as a local date (new Date('YYYY-MM-DD') would be UTC and can shift a day)
 const weekLabel = (iso) => {
@@ -153,6 +153,62 @@ async function decks(box) {
   ], rows, 'entries');
 }
 
+async function seasons(box) {
+  const [closed, ts] = await Promise.all([api.seasons(), api.tournaments(null, 1000)]);
+  if (closed === null) {
+    box.innerHTML = `<div class="empty"><h2>Seasons not set up yet</h2>
+      <p>Run <code>supabase/migrations/006_checkin_deadlines_seasons.sql</code> in the Supabase SQL Editor, then reload.</p></div>`;
+    return;
+  }
+  const C = Object.fromEntries(closed.map((s) => [s.name, s]));
+  const names = [...new Set([...ts.map((t) => t.season).filter(Boolean), ...closed.map((s) => s.name)])]
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  const rows = names.map((name) => {
+    const of = ts.filter((t) => t.season === name);
+    const done = of.filter((t) => t.status === 'completed').length;
+    const open = of.filter((t) => t.status === 'registration' || t.status === 'in_progress').length;
+    const c = C[name];
+    const action = c
+      ? `<span class="small muted">Closed ${esc(fmtDate(c.closed_at, false))}, top ${esc(c.top)}</span>
+         <button class="btn ghost sm" data-reopen="${esc(name)}">Reopen</button>`
+      : open ? `<span class="small muted">Finish or cancel ${open} tournament${open > 1 ? 's' : ''} first</span>`
+      : !done ? '<span class="small muted">No finished tournaments</span>'
+      : `<label class="inline small">Titles for top <input type="number" min="1" max="16" value="3" data-top="${esc(name)}" class="num-in"></label>
+         <button class="btn pri sm" data-close-season="${esc(name)}">Close season</button>`;
+    return `<tr><td class="strong">${esc(name)}</td><td class="n">${done}</td><td class="n">${open}</td>
+      <td>${c ? '<span class="chip ok">Closed</span>' : '<span class="chip">Open</span>'}</td><td><div class="row">${action}</div></td></tr>`;
+  });
+  box.innerHTML = `<p class="hint">Closing a season gives its top players by season points a permanent title (shown on their profile and in the Hall of Fame)
+      and stops new tournaments from using that season name. Tournaments without a season tag aren't part of any season.</p>
+    ${rows.length ? `<div class="scroll"><table class="tbl stack">
+      <thead><tr><th>Season</th><th class="n">Finished</th><th class="n">Open / live</th><th>Status</th><th></th></tr></thead>
+      <tbody>${rows.join('')}</tbody></table></div>`
+      : '<p class="muted">No tournament has a season tag yet. Set one when creating a tournament.</p>'}`;
+
+  box.querySelectorAll('[data-close-season]').forEach((b) => b.addEventListener('click', () => {
+    const name = b.dataset.closeSeason;
+    const top = +box.querySelector(`[data-top="${CSS.escape(name)}"]`).value;
+    openDialog(`<h2>Close ${esc(name)}?</h2>
+      <p>The top ${esc(top)} players by season points get a "${esc(name)}" title (ties share a place).
+        No new tournaments can use this season name afterwards. You can reopen it later to fix a mistake.</p>
+      <div class="row end"><button class="btn ghost" data-close>Not yet</button><button class="btn pri" id="yes">Close season</button></div>`,
+    (dlg) => dlg.querySelector('#yes').addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        const n = await api.rpc('close_season', { p_season: name, p_top: top });
+        dlg.close(); toast(`${name} closed: ${n} title${n === 1 ? '' : 's'} awarded.`); refresh();
+      } catch (err) { fail(err); e.currentTarget.disabled = false; }
+    }));
+  }));
+  box.querySelectorAll('[data-reopen]').forEach((b) => b.addEventListener('click', () => {
+    openDialog(`<h2>Reopen ${esc(b.dataset.reopen)}?</h2><p>Its titles are removed until you close it again.</p>
+      <div class="row end"><button class="btn ghost" data-close>Keep closed</button><button class="btn danger" id="yes">Reopen</button></div>`,
+    (dlg) => dlg.querySelector('#yes').addEventListener('click', async () => {
+      try { await api.rpc('reopen_season', { p_season: b.dataset.reopen }); dlg.close(); toast('Season reopened.'); refresh(); } catch (err) { fail(err); }
+    }));
+  }));
+}
+
 async function roles(box, state) {
   const users = (await api.allProfiles()).filter((u) => !u.deleted_at);
   const rowHtml = (u) => `<tr data-name="${esc((u.username + ' ' + (u.ign || '')).toLowerCase())}">
@@ -194,5 +250,5 @@ export default async function admin(el, [tab = 'overview'], { state }) {
     <p class="hint">Visible to admins only. Deck choices in live tournaments are hidden from everyone else until the event ends.</p>
     <div id="tab"></div></section>`;
   const box = el.querySelector('#tab');
-  await ({ overview, players, tournaments, decks, roles }[tab])(box, state);
+  await ({ overview, players, tournaments, decks, seasons, roles }[tab])(box, state);
 }

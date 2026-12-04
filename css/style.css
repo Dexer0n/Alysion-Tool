@@ -100,6 +100,13 @@ legend { font-weight: 700; padding: 0 6px; }
 .b-disputed { background: rgba(255, 200, 87, .16); color: var(--warn); }
 .b-cancelled { background: rgba(255, 107, 125, .12); color: var(--lose); }
 .chip { font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 99px; color: var(--mute); text-transform: capitalize; }
+.chip.ci { text-transform: none; }
+.hof-season .sec-h { margin-top: 0; }
+.chip.ok { color: var(--win); border-color: rgba(53, 211, 154, .4); }
+.chip.title { color: var(--warn); border-color: rgba(255, 200, 87, .45); text-transform: none; }
+.num-in { width: 64px; }
+.titles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip.title.gold { background: rgba(255, 200, 87, .12); }
 .av { border-radius: 50%; object-fit: cover; flex: none; background: var(--panel2); }
 .av-i { display: inline-grid; place-items: center; font-family: var(--head); font-weight: 700; color: var(--cyan); background: linear-gradient(135deg, #1d2c5c, #12204a); border: 1px solid var(--line); }
 .pl { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 600; }

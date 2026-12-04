@@ -9,6 +9,7 @@ import profile from './views/profile.js';
 import myMatches from './views/matches.js';
 import admin from './views/admin.js';
 import privacy from './views/privacy.js';
+import hall from './views/hall.js';
 
 const cfg = window.TL_CONFIG || {};
 export const state = { session: null, me: null };
@@ -25,8 +26,9 @@ const ROUTES = [
   [/^ladder(?:\/(points))?$/, ladder],
   [/^p\/([0-9a-f-]{36})$/, profile],
   [/^matches$/, myMatches],
-  [/^admin(?:\/(overview|players|tournaments|decks|roles))?$/, admin],
+  [/^admin(?:\/(overview|players|tournaments|decks|seasons|roles))?$/, admin],
   [/^privacy$/, privacy],
+  [/^hall$/, hall],
 ];
 
 export const isOrganizer = () => ['organizer', 'admin'].includes(state.me?.role);
@@ -69,6 +71,7 @@ function renderNav(path) {
   const links = [
     ['tournaments', 'Tournaments'],
     ['ladder', 'Ladder'],
+    ['hall', 'Hall of Fame'],
     ...(state.me ? [['matches', 'My matches']] : []),
     ...(isAdmin() ? [['admin', 'Admin']] : []),
   ];

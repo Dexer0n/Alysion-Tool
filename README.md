@@ -17,6 +17,9 @@ Community tournaments and a ranked ladder for Digimon Alysion players. It's a st
 - **Two-sided result reporting.** Both players report. Matching scores confirm the match. Different scores mark it *disputed* and the organizer settles it. Organizers can also set results for no-shows and forfeits.
 - **Glicko-2 ladder.** Updates on every confirmed rated match, from tournaments and from 1v1 **challenges** between players. RD grows during inactivity (one rating period per week). A "?" marks provisional ratings.
 - **Season points.** Each tournament has its own placement-points table (e.g. 100/70/50…). Points add up per season tag.
+- **Check-in.** Organizers can open check-in before the start; only players who check in are seeded, the rest are removed when the tournament starts.
+- **Match deadlines.** Organizers set a play-by time for the open matches. Overdue matches are flagged for the organizer, who decides the result (no automatic forfeits).
+- **Seasons and Hall of Fame.** An admin closes a season once its tournaments are over: the top players by season points get a permanent title on their profile, and the Hall of Fame lists season champions and every tournament's podium.
 - **Decks per tournament.** Players enter their deck when they join. It's hidden from other players (database-enforced) until the event ends, then shown in the placements.
 - **Admin analytics** (admins only): activity overview, per-player stats (win %, game %, rating trend, titles, disputes, overruled reports, organizer-decided results, main deck), per-tournament stats, and deck usage and win rates.
 - **Privacy page and self-service account deletion.** Players can delete their login, email and Discord link from their profile; past results stay, anonymized as "Deleted player".
@@ -72,9 +75,12 @@ After that, use the site's **Admin** page to promote organizers. No more SQL nee
 ## How a tournament runs
 1. An organizer creates the tournament (format, best-of, points), then shares the link in Discord.
 2. Players open the link and click **Join**.
-3. The organizer clicks **Start**. Sign-ups lock and the bracket (or round 1) is generated.
-4. Players play in game, then open **My matches** and report the score. When both reports match, the result is confirmed, the bracket advances and ratings update. Swiss rounds pair themselves once every match in the round is done.
-5. When the last match is confirmed, the tournament finishes, placements are calculated and season points are awarded.
+3. Optional: shortly before the start, the organizer opens **check-in** and players click **Check in**.
+4. The organizer clicks **Start**. With check-in open, players who didn't check in are removed first. Sign-ups lock and the bracket (or round 1) is generated.
+5. Optional: the organizer sets a **deadline** for the open matches each round.
+6. Players play in game, then open **My matches** and report the score. When both reports match, the result is confirmed, the bracket advances and ratings update. Swiss rounds pair themselves once every match in the round is done.
+7. When the last match is confirmed, the tournament finishes, placements are calculated and season points are awarded.
+8. At the end of a season, an admin closes it under **Admin → Seasons** to award the titles.
 
 ## Updating an existing site
 Code changes go live as soon as they're pushed to `main`. Database changes come as numbered files in `supabase/migrations/`: when a new one appears, paste it into the Supabase SQL Editor and run it once. Each migration is safe to run again, and the website keeps working in the meantime; features that need the migration show "not set up yet" until it has been run.
@@ -85,6 +91,7 @@ Code changes go live as soon as they're pushed to `main`. Database changes come 
 | `003_decks_and_analytics.sql` | Decks per tournament, Admin tab analytics (run after 002) |
 | `004_private_records.sql` | Win/loss records and rating history visible only to the player and admins (run after 003) |
 | `005_delete_cancelled_tournaments.sql` | Admins can delete cancelled tournaments in which no games were played (run after 004) |
+| `006_checkin_deadlines_seasons.sql` | Check-in, match deadlines, season titles and the Hall of Fame (run after 005) |
 
 ## Design notes and limits
 - **Results are self-reported.** The game has no public match API that this site uses, so trust comes from two-sided confirmation plus organizer review. Alt accounts can still farm challenge ratings. If that becomes a problem, make challenges unrated by changing `rated` in `create_challenge`.
@@ -115,11 +122,12 @@ npm run test:ui                   # terminal 2: resets the demo data, then runs 
 ```
 - Open <http://localhost:8787> to browse the demo as a signed-out visitor. Discord login doesn't work locally; the UI tests sign in as demo players by themselves and save screenshots to `tests/shots/`.
 - `test:ui` resets `tl_demo` before running because the test changes data (it creates a tournament, reports matches, resolves a dispute). Run `npm run demo:reset` again if you've clicked around and want the original demo back.
+- GitHub Actions runs both suites on every push to `main` (`.github/workflows/test.yml`); see the repository's **Actions** tab.
 - `tests/dev-server.mjs` is a test harness only. It implements just the API calls the site makes and trusts unsigned login tokens. Production uses Supabase's real API.
 
 ## Project layout
 ```
-index.html, css/style.css      the site shell and styles
+index.html, css/style.css      the site shell and styles (img/og.png: the Discord link preview)
 js/config.js                   your Supabase URL and anon key
 js/app.js                      router, auth, navigation
 js/api.js                      all data access

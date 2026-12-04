@@ -96,6 +96,10 @@ export function matchCard(m, ctx, { label = '' } = {}) {
     const r = rep[0];
     note = `<div class="mc-note">${r.reporter === me ? 'You' : esc(P[r.reporter]?.username || 'A player')} reported ${esc(r.p1_score)}–${esc(r.p2_score)}${r.reporter === me ? ', waiting for opponent' : ', confirm below'}</div>`;
   }
+  if (m.deadline && isOpen(m)) {
+    const late = new Date(m.deadline) < new Date();
+    note += `<div class="mc-note${late ? ' warn' : ''}">${late ? 'Overdue since' : 'Play by'} ${esc(fmtDate(m.deadline))}</div>`;
+  }
   const acts = [];
   if (isOpen(m) && mine) acts.push(`<button class="btn sm pri" data-act="report" data-id="${m.id}">Report score</button>`);
   if (isOpen(m) && canManage) acts.push(`<button class="btn sm" data-act="resolve" data-id="${m.id}">Set result</button>`);

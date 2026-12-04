@@ -84,6 +84,16 @@ export default async function tournamentView(el, [id], { state }) {
   const ctx = { P, me, canManage, reports };
   const myOpen = matches.filter((m) => (m.p1 === me || m.p2 === me) && (m.status === 'ready' || m.status === 'disputed'));
   const disputes = matches.filter((m) => m.status === 'disputed');
+  // check-in and deadlines need migration 006; until then the columns are missing
+  const hasCheckin = 'checkin_opened_at' in t;
+  const checkin = hasCheckin && !!t.checkin_opened_at && t.status === 'registration';
+  const myPart = parts.find((p) => p.user_id === me);
+  const checkedIn = parts.filter((p) => p.checked_in_at);
+  const openMs = matches.filter((m) => m.status === 'ready' || m.status === 'disputed');
+  const overdue = openMs.filter((m) => m.deadline && new Date(m.deadline) < new Date());
+  const hasDeadlines = matches.length > 0 && 'deadline' in matches[0];
+  // datetime-local value for "now + days", in local time
+  const localInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 
   // ---- header & actions
   const facts = [
@@ -95,7 +105,11 @@ export default async function tournamentView(el, [id], { state }) {
   let actions = '';
   if (t.status === 'registration') {
     if (!state.me) actions = '<p class="muted">Sign in with Discord to join.</p>';
-    else if (joined) actions = '<button class="btn" id="leave">Leave tournament</button>';
+    else if (joined && checkin) {
+      actions = myPart.checked_in_at
+        ? '<span class="chip ok ci">Checked in</span><button class="btn ghost sm" id="uncheck">Undo check-in</button><button class="btn ghost" id="leave">Leave tournament</button>'
+        : '<button class="btn pri" id="checkin">Check in</button><button class="btn" id="leave">Leave tournament</button><p class="muted small">Check-in is open: players who haven\'t checked in are removed when the tournament starts.</p>';
+    } else if (joined) actions = '<button class="btn" id="leave">Leave tournament</button>';
     else if (full) actions = '<button class="btn" disabled>Full</button>';
     else actions = '<button class="btn pri" id="join">Join tournament</button>';
   }
@@ -105,8 +119,21 @@ export default async function tournamentView(el, [id], { state }) {
     manage = `<div class="panel manage"><h3>Organizer tools</h3>
       ${t.status === 'registration' ? `<div class="row">
         <label class="inline">Seeding <select id="seeding"><option value="rating">By ladder rating</option><option value="random">Random</option></select></label>
-        <button class="btn pri" id="start"${parts.length < 2 ? ' disabled' : ''}>Start tournament (${parts.length} players)</button></div>
-        <p class="hint">Starting locks sign-ups and creates the ${t.format === 'swiss' ? 'first round' : 'bracket'}. It can't be undone.</p>` : ''}
+        <button class="btn pri" id="start"${(checkin ? checkedIn.length : parts.length) < 2 ? ' disabled' : ''}>Start tournament (${checkin ? `${checkedIn.length} checked in` : `${parts.length} players`})</button></div>
+        <p class="hint">Starting locks sign-ups and creates the ${t.format === 'swiss' ? 'first round' : 'bracket'}. It can't be undone.</p>
+        ${hasCheckin ? (checkin
+          ? `<div class="row"><span class="small">Check-in is open: <strong>${checkedIn.length} / ${parts.length}</strong> checked in.
+              ${parts.length > checkedIn.length ? `Starting removes the ${parts.length - checkedIn.length} who ${parts.length - checkedIn.length === 1 ? 'hasn\'t' : 'haven\'t'}.` : ''}</span>
+              <button class="btn ghost sm" id="checkin-close">Close check-in</button></div>`
+          : `<div class="row"><button class="btn sm" id="checkin-open">Open check-in</button>
+              <span class="hint">Shortly before the start, so players confirm they're here. Only checked-in players get seeded.</span></div>`) : ''}` : ''}
+      ${t.status === 'in_progress' && hasDeadlines ? `<form class="row" id="deadline-form">
+        <label class="inline">Match deadline <input type="datetime-local" name="deadline" required
+          min="${localInput(new Date())}" value="${localInput(new Date(Date.now() + 2 * 864e5))}"></label>
+        <button class="btn sm" type="submit">Set deadline (${openMs.length})</button>
+        ${openMs.some((m) => m.deadline) ? '<button class="btn ghost sm" type="button" id="deadline-clear">Clear</button>' : ''}</form>
+        <p class="hint">Applies to the matches that can be played now; set it again for later rounds. Overdue matches are only flagged.</p>` : ''}
+      ${overdue.length ? `<p class="warn">${overdue.length} match${overdue.length > 1 ? 'es are' : ' is'} past the deadline: use "Set result" to award the win.</p>` : ''}
       ${disputes.length ? `<p class="warn">${disputes.length} disputed match${disputes.length > 1 ? 'es' : ''}: use "Set result" on ${disputes.length > 1 ? 'them' : 'it'} below.</p>` : ''}
       <p class="hint">Use "Set result" on any open match for no-shows and forfeits.</p>
       <button class="btn danger sm" id="cancel">Cancel tournament</button></div>`;
@@ -132,6 +159,8 @@ export default async function tournamentView(el, [id], { state }) {
     const sorted = [...parts].sort((a, b) => (R[b.user_id]?.rating ?? 0) - (R[a.user_id]?.rating ?? 0));
     body += `<div class="sec-h"><h2>Players</h2><span class="muted small">${parts.length}${t.max_players ? ` / ${t.max_players}` : ''}</span></div>
       ${parts.length ? `<ol class="plist">${sorted.map((p) => `<li>${player(P[p.user_id])}${deckTag(p.user_id)}
+        ${checkin ? (p.checked_in_at ? '<span class="chip ok ci">Checked in</span>' : '<span class="chip ci">Not checked in</span>') : ''}
+        ${checkin && canManage ? `<button class="btn ghost sm" data-ci="${esc(p.user_id)}" data-in="${p.checked_in_at ? '' : '1'}">${p.checked_in_at ? 'Undo' : 'Check in'}</button>` : ''}
         <span class="r">${rating(R[p.user_id]?.rating)}</span>
         ${canManage ? `<button class="btn ghost sm" data-remove="${esc(p.user_id)}" aria-label="Remove ${esc(P[p.user_id]?.username)}">Remove</button>` : ''}</li>`).join('')}</ol>`
         : '<p class="muted">Nobody has joined yet. Share this page in Discord.</p>'}`;
@@ -172,11 +201,41 @@ export default async function tournamentView(el, [id], { state }) {
     try { await fn(); await refresh(); } catch (err) { fail(err); b.disabled = false; }
   });
   act('#join', async () => { await api.rpc('join_tournament', { p_tid: t.id }); toast("You're in. Good luck!"); });
+  act('#checkin', async () => { await api.rpc('check_in', { p_tid: t.id }); toast("You're checked in."); });
+  act('#uncheck', async () => { await api.rpc('check_in', { p_tid: t.id, p_in: false }); });
+  act('#checkin-open', async () => { await api.rpc('set_checkin_open', { p_tid: t.id, p_open: true }); toast('Check-in is open.'); });
+  act('#checkin-close', async () => { await api.rpc('set_checkin_open', { p_tid: t.id, p_open: false }); toast('Check-in closed.'); });
+  act('#deadline-clear', async () => { await api.rpc('set_deadline', { p_tid: t.id, p_deadline: null }); toast('Deadline cleared.'); });
+  el.querySelectorAll('[data-ci]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api.rpc('check_in', { p_tid: t.id, p_user: b.dataset.ci, p_in: !!b.dataset.in }); refresh(); } catch (err) { fail(err); b.disabled = false; }
+  }));
+  el.querySelector('#deadline-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const at = new Date(e.currentTarget.deadline.value);
+    try {
+      const n = await api.rpc('set_deadline', { p_tid: t.id, p_deadline: at.toISOString() });
+      toast(`Deadline set for ${n} match${n === 1 ? '' : 'es'}.`); refresh();
+    } catch (err) { fail(err); }
+  });
   act('#leave', async () => { await api.rpc('leave_tournament', { p_tid: t.id }); toast('You left the tournament.'); });
-  act('#start', async () => {
+  const start = async () => {
     await api.rpc('start_tournament', { p_tid: t.id, p_seeding: el.querySelector('#seeding').value });
     toast('Tournament started.');
-  });
+  };
+  const missing = checkin ? parts.filter((p) => !p.checked_in_at) : [];
+  if (!missing.length) act('#start', start);
+  else {
+    el.querySelector('#start')?.addEventListener('click', () => {
+      openDialog(`<h2>Start without ${missing.length} player${missing.length > 1 ? 's' : ''}?</h2>
+        <p>They haven't checked in and will be removed: ${missing.map((p) => esc(P[p.user_id]?.username || 'Player')).join(', ')}.</p>
+        <div class="row end"><button class="btn ghost" data-close>Wait</button><button class="btn pri" id="yes">Start tournament</button></div>`,
+      (dlg) => dlg.querySelector('#yes').addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        try { await start(); dlg.close(); refresh(); } catch (err) { fail(err); e.currentTarget.disabled = false; }
+      }));
+    });
+  }
   el.querySelector('#cancel')?.addEventListener('click', () => {
     openDialog(`<h2>Cancel this tournament?</h2><p>Open matches are cancelled. Results already confirmed stay on the ladder.</p>
       <div class="row end"><button class="btn ghost" data-close>Keep it</button><button class="btn danger" id="yes">Cancel tournament</button></div>`,

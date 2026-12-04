@@ -92,7 +92,7 @@ export async function tournament(id) {
   const t = ok(await sb.from('tournaments').select('*').eq('id', id).maybeSingle());
   if (!t) return null;
   const [parts, matches] = await Promise.all([
-    sb.from('participants').select('user_id,seed,placement,points_awarded,joined_at').eq('tournament_id', id).order('joined_at').then(ok),
+    sb.from('participants').select('*').eq('tournament_id', id).order('joined_at').then(ok),
     sb.from('matches').select('*').eq('tournament_id', id).order('id').then(ok),
   ]);
   const open = matches.filter((m) => m.status === 'ready' || m.status === 'disputed').map((m) => m.id);
@@ -169,6 +169,8 @@ async function optional(q) {
 /** Decks of a tournament that this viewer may see (own, all for admins, all after the event). */
 export const tournamentDecks = (tid) =>
   optional(sb.from('decks').select('user_id,deck').eq('tournament_id', tid));
+export const decksOf = (tids) => (tids.length
+  ? optional(sb.from('decks').select('tournament_id,user_id,deck').in('tournament_id', tids)) : Promise.resolve([]));
 export const playerDecks = (uid) =>
   optional(sb.from('decks').select('tournament_id,deck').eq('user_id', uid));
 /** Deck names this viewer can see, for autocomplete. */
@@ -177,4 +179,26 @@ export async function deckNames() {
   const seen = new Map();
   (rows || []).forEach((r) => { const k = r.deck.toLowerCase(); if (!seen.has(k)) seen.set(k, r.deck); });
   return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+// ---- seasons & titles (migration 006). Null when the feature isn't installed yet. ----
+
+export async function seasons() {
+  return optional(sb.from('seasons').select('*').order('closed_at', { ascending: false }));
+}
+
+export async function seasonAwards(uid = null) {
+  let q = sb.from('season_awards').select('*');
+  if (uid) q = q.eq('user_id', uid);
+  return optional(q.order('place'));
+}
+
+/** Top-3 placements of finished tournaments, newest first: [{ t, top: [participant rows] }] */
+export async function podiums(limit = 100) {
+  const ts = ok(await sb.from('tournaments').select('id,name,season,format,completed_at').eq('status', 'completed')
+    .order('completed_at', { ascending: false }).limit(limit));
+  if (!ts.length) return [];
+  const rows = ok(await sb.from('participants').select('tournament_id,user_id,placement')
+    .in('tournament_id', ts.map((t) => t.id)).lte('placement', 3).order('placement'));
+  return ts.map((t) => ({ t, top: rows.filter((r) => r.tournament_id === t.id) }));
 }

@@ -1,5 +1,5 @@
 import * as api from '../api.js';
-import { esc, player, rating, provisional } from '../ui.js';
+import { esc, player, rating, provisional, fmtDate } from '../ui.js';
 
 export default async function ladder(el, [tab]) {
   const points = tab === 'points';
@@ -29,17 +29,21 @@ export default async function ladder(el, [tab]) {
     return;
   }
 
-  const rows = await api.seasonPoints();
+  const [rows, closed] = await Promise.all([api.seasonPoints(), api.seasons()]);
+  const C = Object.fromEntries((closed || []).map((s) => [s.name, s]));
   const seasons = [...new Set(rows.map((r) => r.season))].sort((a, b) =>
     a === 'All-time' ? 1 : b === 'All-time' ? -1 : b.localeCompare(a, undefined, { numeric: true }));
   const P = await api.profiles(rows.map((r) => r.user_id));
   const render = (season) => {
     const list = rows.filter((r) => r.season === season).sort((a, b) => b.points - a.points || a.best_placement - b.best_placement);
-    return list.length ? `<div class="scroll"><table class="tbl num">
+    const c = C[season];
+    const note = c ? `<p class="small"><span class="chip ok">Closed</span> ${esc(fmtDate(c.closed_at, false))}: titles went to the top ${esc(c.top)}.
+      <a href="#/hall">Hall of Fame</a></p>` : '';
+    return note + (list.length ? `<div class="scroll"><table class="tbl num">
       <thead><tr><th class="n">#</th><th>Player</th><th class="n">Points</th><th class="n">Events</th><th class="n">Best</th></tr></thead>
       <tbody>${list.map((r, i) => `<tr><td class="n rk">${i + 1}</td><td>${player(P[r.user_id])}</td>
         <td class="n strong">${r.points}</td><td class="n">${r.events}</td><td class="n">${r.best_placement ?? '—'}</td></tr>`).join('')}
-      </tbody></table></div>` : '<p class="muted">No finished tournaments in this season.</p>';
+      </tbody></table></div>` : '<p class="muted">No finished tournaments in this season.</p>');
   };
   el.innerHTML = `<section class="wrap">
     <div class="page-h"><h1>Ladder</h1></div>${tabs}

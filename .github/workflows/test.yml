@@ -1,0 +1,49 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Database tests
+        run: npm run test:db
+      - name: Install browser
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests
+        run: |
+          npm run demo:reset
+          npm run dev > dev-server.log 2>&1 &
+          for i in $(seq 30); do curl -sf http://localhost:8787/js/config.js > /dev/null && break; sleep 1; done
+          npm run test:ui
+      - name: Screenshots and server log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-failure
+          path: |
+            tests/shots/
+            dev-server.log

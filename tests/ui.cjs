@@ -83,10 +83,34 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   }
   await go(org, `#/t/${tid}`);
   expect((await org.locator('.plist li').count()) === 3, 'three players registered');
+  // check-in (migration 006): two players check in themselves, the organizer checks in the third
+  await org.click('#checkin-open');
+  await org.waitForSelector('#checkin-close');
+  for (const i of [3, 4]) {
+    const pl = await pageAs(i);
+    await go(pl, `#/t/${tid}`);
+    await pl.click('#checkin');
+    await pl.waitForSelector('#uncheck');
+    await pl.close();
+  }
+  await go(org, `#/t/${tid}`);
+  expect((await org.locator('.plist .chip.ok').count()) === 2, 'players check themselves in');
   await shot(org, '04-registration-organizer');
+  await org.click('#start');
+  await org.waitForSelector('dialog[open] #yes');
+  expect((await org.textContent('dialog[open]')).includes('Start without 1 player'), 'starting warns about players not checked in');
+  await org.click('dialog[open] [data-close]');
+  await org.click('[data-ci][data-in="1"]');
+  await org.waitForFunction(() => document.querySelectorAll('.plist .chip.ok').length === 3);
+  expect(true, 'organizer checks a player in');
   await org.click('#start');
   await org.waitForSelector('.bk');
   expect((await org.locator('.bk-col').count()) === 2, 'bracket of 2 rounds generated');
+  // deadline for the open matches
+  await org.click('#deadline-form button[type=submit]');
+  await org.waitForSelector('#toast.show');
+  await org.waitForSelector('.mc-note:has-text("Play by")');
+  expect(true, 'organizer sets a deadline, shown on open matches');
 
   // a player reports, opponent confirms
   const ready = await org.evaluate(async (t) => {
@@ -115,6 +139,7 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   // organizer resolves the dispute in tournament 4
   await go(org, '#/t/4');
   expect(await org.isVisible('.manage .warn'), 'organizer sees dispute warning');
+  expect(await org.isVisible('.mc-note.warn:has-text("Overdue since")') && await org.isVisible('.manage .warn:has-text("past the deadline")'), 'overdue match flagged');
   await shot(org, '06-single-elim-dispute');
   await org.click('.mc-disputed [data-act=resolve]');
   await org.locator('.opt').first().click();
@@ -198,6 +223,28 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   await go(nonAdmin, '#/admin/players');
   expect((await nonAdmin.textContent('#app')).includes('Admins only'), 'analytics hidden from organizers');
 
+  // seasons and Hall of Fame (migration 006)
+  await go(adm, '#/admin/seasons');
+  expect((await adm.textContent('#tab')).includes('Finish or cancel'), 'season with live events cannot be closed');
+  await adm.fill('[data-top="Preseason"]', '3');
+  await adm.click('[data-close-season="Preseason"]');
+  await adm.click('dialog[open] #yes');
+  await adm.waitForSelector('#toast.show');
+  await adm.waitForSelector('[data-reopen="Preseason"]');
+  expect(true, 'admin closes a season');
+  const hof = await pageAs(null);
+  await go(hof, '#/hall');
+  expect((await hof.locator('.hof-season').count()) === 1 && (await hof.locator('.hof-season li').count()) >= 3, 'Hall of Fame lists season champions');
+  expect((await hof.locator('.hof-t tbody tr').count()) >= 2, 'Hall of Fame lists tournament winners');
+  await shot(hof, '20-hall-of-fame');
+  const champ = await hof.evaluate(async () => (await (await fetch('/rest/v1/season_awards?select=user_id&season=eq.Preseason&place=eq.1')).json())[0].user_id);
+  await go(hof, `#/p/${champ}`);
+  expect((await hof.textContent('.titles')).includes('Preseason Champion'), 'champion title on profile');
+  await go(hof, '#/ladder/points');
+  await hof.selectOption('#season', 'Preseason');
+  expect(await hof.isVisible('#sp .chip.ok'), 'closed season marked on the points ladder');
+  await hof.close();
+
   // admin deletes a cancelled tournament with no games from the list (migration 005)
   await go(adm, '#/tournaments/new');
   await adm.fill('input[name=name]', 'Cancelled Cup');
@@ -253,7 +300,7 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
 
   // mobile
   const mob = await pageAs(2, { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-  for (const [h, n] of [['#/', '09-mobile-home'], ['#/t/1', '10-mobile-bracket'], ['#/t/3', '11-mobile-swiss'], ['#/ladder', '12-mobile-ladder']]) {
+  for (const [h, n] of [['#/', '09-mobile-home'], ['#/t/1', '10-mobile-bracket'], ['#/t/3', '11-mobile-swiss'], ['#/ladder', '12-mobile-ladder'], ['#/hall', '21-mobile-hall']]) {
     await go(mob, h);
     const over = await mob.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(over <= 0, `no horizontal overflow on mobile ${h} (${over}px)`);

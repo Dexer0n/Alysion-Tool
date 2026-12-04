@@ -142,3 +142,22 @@ export async function playerHistory(uid) {
   ]);
   return { hist, placements };
 }
+
+// ---- decks (migration 003). Return null when the feature isn't installed yet. ----
+
+async function optional(q) {
+  const { data, error } = await q;
+  return error ? null : data;
+}
+/** Decks of a tournament that this viewer may see (own, all for admins, all after the event). */
+export const tournamentDecks = (tid) =>
+  optional(sb.from('decks').select('user_id,deck').eq('tournament_id', tid));
+export const playerDecks = (uid) =>
+  optional(sb.from('decks').select('tournament_id,deck').eq('user_id', uid));
+/** Deck names this viewer can see, for autocomplete. */
+export async function deckNames() {
+  const rows = await optional(sb.from('decks').select('deck').limit(1000));
+  const seen = new Map();
+  (rows || []).forEach((r) => { const k = r.deck.toLowerCase(); if (!seen.has(k)) seen.set(k, r.deck); });
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}

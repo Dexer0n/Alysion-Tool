@@ -129,7 +129,7 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   await go(adm, `#/p/${uid(3)}`);
   expect(await adm.isVisible('#challenge'), 'challenge button on other profile');
   await shot(adm, '08-profile');
-  await go(adm, '#/admin');
+  await go(adm, '#/admin/roles');
   expect((await adm.$eval(`select[data-user="${uid(1)}"]`, (el) => el.options[el.selectedIndex].text)) === 'Admin', 'own role shows as Admin');
   expect((await adm.$eval(`select[data-user="${uid(6)}"]`, (el) => [...el.options].map((o) => o.text).join(','))) === 'Player,Organizer,Admin', 'role labels capitalized');
   await adm.selectOption(`select[data-user="${uid(6)}"]`, 'organizer');
@@ -142,6 +142,51 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   expect((await plain.textContent('#app')).includes('Admins only'), 'admin page hidden from players');
   await go(plain, '#/tournaments/new');
   expect((await plain.textContent('#app')).includes('Organizer role needed'), 'create page gated');
+
+  // decks: a player enters a deck for an upcoming event (Spring Showdown, id 5; u4 is registered)
+  const d4 = await pageAs(4);
+  await go(d4, '#/t/5');
+  await d4.fill('#deck-form input[name=deck]', 'Test Deck Alpha');
+  await d4.click('#deck-form button[type=submit]');
+  await d4.waitForSelector('#toast.show');
+  await go(d4, '#/t/5');
+  expect((await d4.inputValue('#deck-form input[name=deck]')) === 'Test Deck Alpha', 'player saves a deck');
+  const d5 = await pageAs(5);
+  await go(d5, '#/t/5');
+  expect(!(await d5.textContent('.plist')).includes('Test Deck Alpha'), 'other players cannot see the deck before the event');
+  await go(adm, '#/t/5');
+  expect((await adm.textContent('.plist')).includes('Test Deck Alpha'), 'admin sees decks during registration');
+  const pub = await pageAs(null);
+  await go(pub, '#/t/3');
+  expect((await pub.locator('.deck').count()) === 0, 'no decks shown for a live event');
+  await go(pub, '#/t/1');
+  expect((await pub.locator('.placements .deck').count()) >= 5, 'decks revealed in finished event placements');
+
+  // admin analytics
+  await go(adm, '#/admin');
+  expect((await adm.locator('.tile').count()) === 6, 'analytics overview tiles');
+  expect((await adm.locator('.bar-row').count()) === 12, 'weekly activity chart');
+  await shot(adm, '14-admin-overview');
+  await go(adm, '#/admin/players');
+  const prow = await adm.locator('.an tbody tr').count();
+  expect(prow >= 13, `player stats table (${prow} rows)`);
+  await adm.click('.th-btn[data-k="matches"]');
+  const firstMatches = await adm.locator('.an tbody tr:first-child td:nth-child(3)').textContent();
+  const maxMatches = Math.max(...(await adm.locator('.an tbody tr td:nth-child(3)').allTextContents()).map(Number));
+  expect(Number(firstMatches) === maxMatches, 'sorting by a column works');
+  await adm.fill('#pq', 'kaito');
+  expect((await adm.locator('.an tbody tr').count()) === 1, 'player search filters');
+  await shot(adm, '15-admin-players');
+  await go(adm, '#/admin/tournaments');
+  expect((await adm.locator('.an tbody tr').count()) >= 5, 'tournament stats table');
+  await go(adm, '#/admin/decks');
+  expect((await adm.locator('.an tbody tr').count()) >= 6, 'deck stats table');
+  await shot(adm, '16-admin-decks');
+  await go(adm, '#/admin/roles');
+  expect(await adm.isVisible('#rows'), 'roles tab');
+  const nonAdmin = await pageAs(2);
+  await go(nonAdmin, '#/admin/players');
+  expect((await nonAdmin.textContent('#app')).includes('Admins only'), 'analytics hidden from organizers');
 
   // privacy page
   const anon = await pageAs(null);
@@ -173,7 +218,7 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   expect((await del.textContent('#toast')).includes('deleted'), 'account deleted and signed out');
   await go(del, `#/p/${uid(14)}`);
   expect((await del.textContent('.prof-id h1')) === 'Deleted player', 'profile anonymized');
-  await go(adm, '#/admin');
+  await go(adm, '#/admin/roles');
   expect(!(await adm.locator(`select[data-user="${uid(14)}"]`).count()), 'deleted account hidden from admin list');
 
   // mobile

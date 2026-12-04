@@ -72,7 +72,12 @@ export default async function tournamentView(el, [id], { state }) {
   const { t, parts, matches, reports, standings } = data;
   const me = state.me?.id;
   const ids = [t.organizer_id, ...parts.map((p) => p.user_id), ...reports.map((r) => r.reporter)];
-  const [P, R] = await Promise.all([api.profiles(ids), api.ratings(parts.map((p) => p.user_id))]);
+  const [P, R, decks] = await Promise.all([
+    api.profiles(ids), api.ratings(parts.map((p) => p.user_id)), api.tournamentDecks(t.id),
+  ]);
+  // decks this viewer may see: their own, all for admins, everyone's once the event is over (null: feature not installed)
+  const D = Object.fromEntries((decks || []).map((d) => [d.user_id, d.deck]));
+  const deckTag = (uid) => (D[uid] ? ` <span class="deck" title="Deck">${esc(D[uid])}</span>` : '');
   const canManage = !!me && (t.organizer_id === me || isAdmin());
   const joined = parts.some((p) => p.user_id === me);
   const full = t.max_players && parts.length >= t.max_players;
@@ -107,12 +112,26 @@ export default async function tournamentView(el, [id], { state }) {
       <button class="btn danger sm" id="cancel">Cancel tournament</button></div>`;
   }
 
+  // ---- your deck
+  let deckPanel = '';
+  if (decks !== null && joined && t.status === 'registration') {
+    const names = await api.deckNames();
+    deckPanel = `<form class="panel deck-form" id="deck-form">
+      <label>Your deck <span class="muted">(hidden from other players until the tournament ends)</span>
+        <input name="deck" maxlength="40" list="deck-names" value="${esc(D[me] || '')}" placeholder="e.g. the deck's main card or archetype"></label>
+      <datalist id="deck-names">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <button class="btn" type="submit">${D[me] ? 'Update deck' : 'Save deck'}</button>
+      <p class="hint">You can change it until the organizer starts the tournament.</p></form>`;
+  } else if (joined && t.status === 'in_progress' && D[me]) {
+    deckPanel = `<p class="small muted">Your deck: <span class="deck">${esc(D[me])}</span> (locked; revealed to everyone when the tournament ends)</p>`;
+  }
+
   // ---- body
-  let body = '';
+  let body = deckPanel;
   if (t.status === 'registration') {
     const sorted = [...parts].sort((a, b) => (R[b.user_id]?.rating ?? 0) - (R[a.user_id]?.rating ?? 0));
-    body = `<div class="sec-h"><h2>Players</h2><span class="muted small">${parts.length}${t.max_players ? ` / ${t.max_players}` : ''}</span></div>
-      ${parts.length ? `<ol class="plist">${sorted.map((p) => `<li>${player(P[p.user_id])}
+    body += `<div class="sec-h"><h2>Players</h2><span class="muted small">${parts.length}${t.max_players ? ` / ${t.max_players}` : ''}</span></div>
+      ${parts.length ? `<ol class="plist">${sorted.map((p) => `<li>${player(P[p.user_id])}${deckTag(p.user_id)}
         <span class="r">${rating(R[p.user_id]?.rating)}</span>
         ${canManage ? `<button class="btn ghost sm" data-remove="${esc(p.user_id)}" aria-label="Remove ${esc(P[p.user_id]?.username)}">Remove</button>` : ''}</li>`).join('')}</ol>`
         : '<p class="muted">Nobody has joined yet. Share this page in Discord.</p>'}`;
@@ -120,7 +139,7 @@ export default async function tournamentView(el, [id], { state }) {
     if (t.status === 'completed') {
       const placed = [...parts].filter((p) => p.placement).sort((a, b) => a.placement - b.placement);
       body += `<div class="sec-h"><h2>Final placements</h2></div><ol class="placements">${placed.map((p) => `
-        <li class="pl-${p.placement <= 3 ? p.placement : 'n'}"><span class="place">${ordinal(p.placement)}</span>${player(P[p.user_id])}
+        <li class="pl-${p.placement <= 3 ? p.placement : 'n'}"><span class="place">${ordinal(p.placement)}</span>${player(P[p.user_id])}${deckTag(p.user_id)}
         ${p.points_awarded ? `<span class="pts">+${p.points_awarded} pts</span>` : ''}</li>`).join('')}</ol>`;
     }
     if (myOpen.length && t.status === 'in_progress') {
@@ -169,6 +188,17 @@ export default async function tournamentView(el, [id], { state }) {
     b.disabled = true;
     try { await api.rpc('remove_participant', { p_tid: t.id, p_user: b.dataset.remove }); refresh(); } catch (err) { fail(err); b.disabled = false; }
   }));
+  el.querySelector('#deck-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = e.currentTarget.querySelector('button');
+    b.disabled = true;
+    try {
+      const deck = e.currentTarget.deck.value;
+      await api.rpc('set_deck', { p_tid: t.id, p_deck: deck });
+      toast(deck.trim() ? 'Deck saved. Only you and the admins can see it until the event ends.' : 'Deck cleared.');
+      refresh();
+    } catch (err) { fail(err); b.disabled = false; }
+  });
   bindMatchActions(el, matches, P, me, refresh);
 
   // live-ish updates while running

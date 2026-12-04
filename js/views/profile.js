@@ -8,9 +8,10 @@ export default async function profile(el, [id], { state }) {
     el.innerHTML = '<section class="wrap"><div class="empty"><h2>Player not found</h2></div></section>';
     return;
   }
-  const [R, { hist, placements }, matches] = await Promise.all([
-    api.ratings([id]), api.playerHistory(id), api.playerMatches(id, ['completed'], 15),
+  const [R, { hist, placements }, matches, decks] = await Promise.all([
+    api.ratings([id]), api.playerHistory(id), api.playerMatches(id, ['completed'], 15), api.playerDecks(id),
   ]);
+  const DK = Object.fromEntries((decks || []).map((d) => [d.tournament_id, d.deck]));
   const r = R[id];
   const tnames = await api.tournamentNames([...placements.map((x) => x.tournament_id), ...matches.map((m) => m.tournament_id)]);
   const P = await api.profiles([id, ...matches.flatMap((m) => [m.p1, m.p2])]);
@@ -52,6 +53,7 @@ export default async function profile(el, [id], { state }) {
       <div><div class="sec-h"><h2>Tournaments</h2></div>
         ${finished.length ? `<ul class="results">${finished.map((x) => `<li><span class="place">${ordinal(x.placement)}</span>
           <a href="#/t/${x.tournament_id}">${esc(tnames[x.tournament_id] || 'Tournament')}</a>
+          ${DK[x.tournament_id] ? `<span class="deck">${esc(DK[x.tournament_id])}</span>` : ''}
           ${x.points_awarded ? `<span class="pts">+${x.points_awarded}</span>` : ''}</li>`).join('')}</ul>`
           : '<p class="muted">No finished tournaments yet.</p>'}</div>
       <div><div class="sec-h"><h2>Recent matches</h2></div>
@@ -88,6 +90,7 @@ export default async function profile(el, [id], { state }) {
           await api.rpc('delete_my_account');
           dlg.close();
           await api.signOut('local').catch(() => {});
+          state.session = null;
           await loadMe();
           toast('Your account was deleted.');
           location.hash = '#/';

@@ -344,4 +344,104 @@ do $$ begin
 end $$;
 reset role;
 
+\echo '== Decks: entry rules and visibility (migration 003)'
+create temp table t3 (tid bigint);
+grant all on t3 to public;
+do $$ declare tid bigint; n int; m matches; begin
+  perform login(2);
+  tid := create_tournament('Deck Cup', null, 'single_elim', 3);
+  insert into t3 values (tid);
+  for n in 10 .. 13 loop perform login(n); perform join_tournament(tid); end loop;
+  perform login(10); perform set_deck(tid, '  Dragon   Rush ');
+  perform login(11); perform set_deck(tid, 'dragon rush');
+  perform login(12); perform set_deck(tid, 'Aqua Control');
+  perform login(13); perform set_deck(tid, 'Temp'); perform set_deck(tid, '');   -- cleared
+  assert (select deck from decks where tournament_id = tid and user_id = u(10)) = 'Dragon Rush', 'whitespace normalized';
+  assert not exists (select 1 from decks where tournament_id = tid and user_id = u(13)), 'empty name clears';
+  perform login(14);
+  begin perform set_deck(tid, 'X'); assert false, 'non-participant set deck';
+  exception when raise_exception then null; end;
+  perform login(10);
+  begin perform set_deck(tid, repeat('x', 41)); assert false, 'long deck name';
+  exception when raise_exception then null; end;
+end $$;
+
+-- visibility while sign-ups are open: own deck only / admins all / anon none
+set role authenticated;
+select login(11);
+do $$ begin assert (select count(*) from decks where tournament_id = (select tid from t3)) = 1, 'player sees only own deck'; end $$;
+select login(1);
+do $$ begin assert (select count(*) from decks where tournament_id = (select tid from t3)) = 3, 'admin sees all decks'; end $$;
+select login(2);   -- organizer of this event, not admin
+do $$ begin assert (select count(*) from decks where tournament_id = (select tid from t3)) = 0, 'organizer sees none'; end $$;
+reset role;
+set role anon; select set_config('request.jwt.claim.sub', '', false);
+do $$ begin assert (select count(*) from decks where tournament_id = (select tid from t3)) = 0, 'anon sees none'; end $$;
+reset role;
+
+\echo '== Decks locked after start; dispute + organizer decision; reveal after finish'
+do $$ declare tid bigint := (select tid from t3); m matches; begin
+  perform login(2); perform start_tournament(tid, 'rating');
+  perform login(10);
+  begin perform set_deck(tid, 'Late change'); assert false, 'deck changed after start';
+  exception when raise_exception then null; end;
+  -- first match: players disagree, organizer decides 2-1
+  select * into m from matches where tournament_id = tid and status = 'ready' order by id limit 1;
+  perform set_config('request.jwt.claim.sub', m.p1::text, false); perform report_match(m.id, 2, 0);
+  perform set_config('request.jwt.claim.sub', m.p2::text, false); perform report_match(m.id, 0, 2);
+  perform login(2); perform resolve_match(m.id, 2, 1);
+  perform play_all(tid, 'seed');
+  assert (select status from tournaments where id = tid) = 'completed';
+end $$;
+set role anon; select set_config('request.jwt.claim.sub', '', false);
+do $$ begin assert (select count(*) from decks where tournament_id = (select tid from t3)) = 3, 'decks public after finish'; end $$;
+reset role;
+
+\echo '== Admin analytics'
+set role authenticated;
+select login(3);
+do $$ begin
+  begin perform admin_overview(); assert false, 'player read analytics';
+  exception when raise_exception then null; end;
+  begin perform * from admin_player_stats(); assert false, 'player read player stats';
+  exception when raise_exception then null; end;
+  begin perform set_deck(1, 'x'); exception when raise_exception then null; end;   -- callable, refused by rules
+end $$;
+select login(1);
+do $$ declare o jsonb; tid bigint := (select tid from t3); ts record; dk record; first_m matches; ps record; begin
+  o := admin_overview();
+  assert jsonb_array_length(o->'weekly') = 12, 'weekly has 12 weeks';
+  assert (o->>'players')::int = (select count(*) from profiles where deleted_at is null);
+  assert (o->>'organizer_decided')::int >= 1;
+
+  select * into ts from admin_tournament_stats() where id = tid;
+  assert ts.players = 4 and ts.decks_declared = 3 and ts.matches_played = 3, 'tournament counts ' || ts::text;
+  assert ts.disputes = 1 and ts.organizer_decided = 1 and ts.open_matches = 0, 'tournament disputes ' || ts::text;
+  assert ts.winner is not null;
+
+  select * into first_m from matches where tournament_id = tid order by id limit 1;
+  for ps in select * from admin_player_stats() where user_id in (first_m.p1, first_m.p2) loop
+    assert ps.disputes >= 1 and ps.overruled >= 1 and ps.organizer_decided >= 1, 'player dispute stats ' || ps::text;
+  end loop;
+  assert not exists (select 1 from admin_player_stats() where wins + losses <> matches), 'wins+losses=matches';
+  assert not exists (select 1 from admin_player_stats() s join profiles p on p.id = s.user_id where p.deleted_at is not null), 'deleted players excluded';
+  assert (select main_deck from admin_player_stats() where user_id = u(12)) = 'Aqua Control';
+
+  select * into dk from admin_deck_stats() where lower(deck) = 'dragon rush';
+  assert dk.players = 2 and dk.entries = 2 and dk.tournaments = 1, 'case-insensitive grouping ' || dk::text;
+  -- every completed match side played with Dragon Rush is either a win, a loss, or half of a mirror
+  assert dk.wins + dk.losses + 2 * dk.mirrors = (select count(*) from matches m join decks d
+         on d.tournament_id = m.tournament_id and d.user_id in (m.p1, m.p2)
+         where m.tournament_id = tid and m.status = 'completed' and lower(d.deck) = 'dragon rush'), 'deck W/L accounting ' || dk::text;
+end $$;
+reset role;
+set role anon; select set_config('request.jwt.claim.sub', '', false);
+do $$ begin
+  begin perform admin_overview(); assert false, 'anon analytics';
+  exception when insufficient_privilege then null; end;
+  begin perform set_deck(1, 'x'); assert false, 'anon set deck';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
 \echo 'ALL TESTS PASSED'

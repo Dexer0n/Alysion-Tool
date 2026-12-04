@@ -17,6 +17,8 @@ Community tournaments and a ranked ladder for Digimon Alysion players. It's a st
 - **Two-sided result reporting.** Both players report. Matching scores confirm the match. Different scores mark it *disputed* and the organizer settles it. Organizers can also set results for no-shows and forfeits.
 - **Glicko-2 ladder.** Updates on every confirmed rated match, from tournaments and from 1v1 **challenges** between players. RD grows during inactivity (one rating period per week). A "?" marks provisional ratings.
 - **Season points.** Each tournament has its own placement-points table (e.g. 100/70/50…). Points add up per season tag.
+- **Decks per tournament.** Players enter their deck when they join. It's hidden from other players (database-enforced) until the event ends, then shown in the placements.
+- **Admin analytics** (admins only): activity overview, per-player stats (win %, game %, rating trend, titles, disputes, overruled reports, organizer-decided results, main deck), per-tournament stats, and deck usage and win rates.
 - **Privacy page and self-service account deletion.** Players can delete their login, email and Discord link from their profile; past results stay, anonymized as "Deleted player".
 - **Tamper-resistant.** Brackets, results, ratings and permissions are enforced in Postgres: row-level security plus `SECURITY DEFINER` functions. Clients can only read tables and call the allowed functions, so editing the JavaScript can't fake a result.
 
@@ -80,6 +82,7 @@ Code changes go live as soon as they're pushed to `main`. Database changes come 
 | Migration | Adds |
 |---|---|
 | `002_account_deletion.sql` | "Delete my account", hiding deleted players from the ladders |
+| `003_decks_and_analytics.sql` | Decks per tournament, Admin tab analytics (run after 002) |
 
 ## Design notes and limits
 - **Results are self-reported.** The game has no public match API that this site uses, so trust comes from two-sided confirmation plus organizer review. Alt accounts can still farm challenge ratings. If that becomes a problem, make challenges unrated by changing `rated` in `create_challenge`.

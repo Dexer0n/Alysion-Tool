@@ -25,7 +25,7 @@ const ROUTES = [
   [/^ladder(?:\/(points))?$/, ladder],
   [/^p\/([0-9a-f-]{36})$/, profile],
   [/^matches$/, myMatches],
-  [/^admin$/, admin],
+  [/^admin(?:\/(overview|players|tournaments|decks|roles))?$/, admin],
   [/^privacy$/, privacy],
 ];
 
@@ -96,7 +96,9 @@ function renderAuth() {
 
 export async function loadMe() {
   const uid = state.session?.user?.id;
-  state.me = uid ? await api.profile(uid) : null;
+  const me = uid ? await api.profile(uid) : null;
+  if ((state.session?.user?.id || null) !== (uid || null)) return;   // session changed while loading: a newer call wins
+  state.me = me && !me.deleted_at ? me : null;
   renderAuth();
 }
 

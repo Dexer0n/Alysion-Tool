@@ -5,6 +5,6 @@
 window.TL_CONFIG = {
   SITE_NAME: 'Tamer League',
   TAGLINE: 'Community tournaments and ranked ladder for Digimon Alysion',
-  SUPABASE_URL: 'https://YOUR-PROJECT-REF.supabase.co',
-  SUPABASE_ANON_KEY: 'YOUR-ANON-KEY',
+  SUPABASE_URL: 'https://ypfvlsgwtlqvbeifnjys.supabase.co',
+  SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlwZnZsc2d3dGxxdmJlaWZuanlzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzODg3NjcsImV4cCI6MjExMTk2NDc2N30.ROafwCrp-hR9WYQ3FkienCHijvm1XGO6aTXSn8PJQqs',
 };

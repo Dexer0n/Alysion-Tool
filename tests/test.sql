@@ -482,4 +482,24 @@ do $$ begin
 end $$;
 reset role;
 
+\echo '== Removing cancelled tournaments (migration 005)'
+set role authenticated;
+select login(2);
+do $$ declare tid bigint; begin
+  tid := create_tournament('Removable', null, 'single_elim', 1);
+  begin perform set_tournament_hidden(tid, true); assert false, 'organizer hid a tournament';
+  exception when raise_exception then null; end;
+  perform login(1);
+  begin perform set_tournament_hidden(tid, true); assert false, 'hid a tournament that is not cancelled';
+  exception when raise_exception then null; end;
+  perform cancel_tournament(tid);
+  perform set_tournament_hidden(tid, true);
+  assert (select hidden_at from tournaments where id = tid) is not null, 'not hidden';
+  perform set_tournament_hidden(tid, false);
+  assert (select hidden_at from tournaments where id = tid) is null, 'not restored';
+  begin update tournaments set hidden_at = now() where id = tid; assert false, 'direct update';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
 \echo 'ALL TESTS PASSED'

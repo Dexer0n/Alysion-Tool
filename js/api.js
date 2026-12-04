@@ -68,7 +68,7 @@ export async function allProfiles() {
 
 export async function tournaments(statuses, limit = 50) {
   let q = sb.from('tournaments')
-    .select('id,name,format,best_of,status,season,starts_at,max_players,organizer_id,created_at,completed_at,rated');
+    .select('*');   // '*' so hidden_at (migration 005) is included once it exists
   if (statuses) q = q.in('status', statuses);
   return ok(await q.order('created_at', { ascending: false }).limit(limit));
 }

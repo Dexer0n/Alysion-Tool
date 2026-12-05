@@ -60,7 +60,8 @@ async function route(keepScroll = false) {
     } catch (e) {
       if (seq !== routeSeq) return;
       app.innerHTML = `<section class="wrap"><div class="empty"><h2>Something went wrong</h2><p>${esc(e.message)}</p>
-        <button class="btn" onclick="location.reload()">Reload</button></div></section>`;
+        <button class="btn" id="reload">Reload</button></div></section>`;
+      app.querySelector('#reload').addEventListener('click', () => location.reload());
     }
     return;
   }

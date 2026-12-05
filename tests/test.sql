@@ -647,4 +647,82 @@ do $$ begin
 end $$;
 reset role;
 
+\echo '== Privacy: no Discord avatars, data export, deletion clean-up, log retention (migration 007)'
+-- fixtures in the Supabase-owned auth tables
+reset role;
+update auth.users set email = 'player4@example.test', encrypted_password = 'secret-hash',
+  raw_user_meta_data = raw_user_meta_data || '{"provider_id":"111","avatar_url":"https://cdn.discordapp.com/avatars/111/abc.png"}'
+ where id = u(4);
+insert into auth.identities (provider_id, user_id, identity_data, provider) values
+  ('111', u(4), '{"email":"player4@example.test"}', 'discord'), ('115', u(15), '{}', 'discord');
+insert into auth.sessions (user_id, user_agent, ip) values (u(4), 'Test browser', '192.0.2.4'), (u(15), 'Other browser', '192.0.2.15');
+insert into auth.audit_log_entries (payload, ip_address, created_at) values
+  (json_build_object('actor_id', u(4), 'action', 'login'), '192.0.2.4', now()),
+  (json_build_object('actor_id', u(15), 'action', 'login'), '192.0.2.15', now()),
+  (json_build_object('actor_id', u(15), 'action', 'token_refreshed'), '192.0.2.15', now() - interval '120 days');
+insert into auth.flow_state (user_id, auth_code) values (u(15), 'x');
+-- running the migration again clears avatar links that exist, and new sign-ups don't copy them
+update profiles set avatar_url = 'https://cdn.discordapp.com/avatars/111/abc.png' where id = u(3);
+\i supabase/migrations/007_privacy.sql
+insert into auth.users (id, raw_user_meta_data)
+values ('20000000-0000-0000-0000-000000000001', '{"full_name":"Fresh","avatar_url":"https://cdn.discordapp.com/avatars/222/def.png"}');
+do $$ begin
+  assert not exists (select 1 from profiles where avatar_url is not null), 'Discord avatar links still stored';
+  assert (select username from profiles where id = '20000000-0000-0000-0000-000000000001') = 'Fresh';
+end $$;
+
+set role authenticated;
+select login(4);
+do $$ declare d jsonb; begin
+  d := export_my_data();
+  assert d ->> 'user_id' = u(4)::text;
+  assert d -> 'profile' ->> 'username' is not null;
+  assert d -> 'login' ->> 'email' = 'player4@example.test', 'login part: ' || coalesce(d ->> 'login', 'null');
+  assert d -> 'login' -> 'discord_profile' ->> 'provider_id' = '111';
+  assert jsonb_array_length(d -> 'linked_accounts') = 1;
+  assert jsonb_array_length(d -> 'signed_in_sessions') = 1 and d -> 'signed_in_sessions' -> 0 ->> 'user_agent' = 'Test browser';
+  assert jsonb_array_length(d -> 'sign_in_log') = 1;
+  assert jsonb_array_length(d -> 'rating_history') > 0 and jsonb_array_length(d -> 'matches') > 0;
+  assert jsonb_array_length(d -> 'tournaments_joined') > 0 and jsonb_array_length(d -> 'score_reports') > 0;
+  assert d -> 'matches' -> 0 ? 'opponent_name', 'opponent names missing';
+  assert position('secret-hash' in d::text) = 0, 'password hash exported';
+  assert position('192.0.2.15' in d::text) = 0 and position('Other browser' in d::text) = 0, 'another user''s data exported';
+  -- owner-only functions can't be called through the API
+  begin perform export_account(u(5)); assert false, 'export_account callable'; exception when insufficient_privilege then null; end;
+  begin perform erase_account(u(5)); assert false, 'erase_account callable'; exception when insufficient_privilege then null; end;
+  begin perform purge_old_auth_logs(1); assert false, 'purge callable'; exception when insufficient_privilege then null; end;
+end $$;
+
+-- deletion removes sign-in logs, sessions, linked accounts and decks of unfinished tournaments
+select login(2);
+do $$ declare tid bigint; begin
+  tid := create_tournament('Cancelled with a deck', null, 'single_elim', 1);
+  perform login(15); perform join_tournament(tid); perform set_deck(tid, 'Gone deck');
+  perform login(2); perform cancel_tournament(tid);
+  perform login(15); perform delete_my_account();
+  assert not exists (select 1 from decks where user_id = u(15)), 'deck of an unfinished tournament kept';
+  -- a login token that is still valid can't be used after deletion
+  begin perform create_challenge(u(4), 1); assert false, 'deleted account still active';
+  exception when raise_exception then assert sqlerrm = 'This account has been deleted', sqlerrm; end;
+  begin perform export_my_data(); assert false, 'export after deletion'; exception when raise_exception then null; end;
+end $$;
+reset role;
+do $$ begin
+  assert not exists (select 1 from auth.audit_log_entries where payload ->> 'actor_id' = u(15)::text), 'sign-in log kept';
+  assert not exists (select 1 from auth.sessions where user_id = u(15)), 'sessions kept';
+  assert not exists (select 1 from auth.identities where user_id = u(15)), 'linked account kept';
+  assert not exists (select 1 from auth.flow_state where user_id = u(15)), 'sign-in flow state kept';
+  assert exists (select 1 from auth.audit_log_entries where payload ->> 'actor_id' = u(4)::text), 'other players'' log removed';
+  -- retention: entries older than 90 days are purged, newer ones stay
+  insert into auth.audit_log_entries (payload, created_at)
+  values (json_build_object('actor_id', u(4), 'action', 'login'), now() - interval '100 days');
+  assert purge_old_auth_logs(90) = 1, 'purge count';
+  assert (select count(*) from auth.audit_log_entries where payload ->> 'actor_id' = u(4)::text) = 1;
+end $$;
+set role anon; select set_config('request.jwt.claim.sub', '', false);
+do $$ begin
+  begin perform export_my_data(); assert false, 'anon export'; exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
 \echo 'ALL TESTS PASSED'

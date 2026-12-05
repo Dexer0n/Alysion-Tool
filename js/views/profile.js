@@ -54,8 +54,11 @@ export default async function profile(el, [id], { state }) {
       <div class="cols"><label>Display name<input name="username" value="${esc(p.username)}" required maxlength="32"></label>
       <label>In-game name<input name="ign" value="${esc(p.ign || '')}" maxlength="32"></label></div>
       <div class="row end"><button class="btn" type="submit">Save</button></div></form>` : ''}
+    ${own ? `<div class="panel"><h3>Your data</h3>
+      <p class="small muted">Download a copy of everything this site stores about you, as a JSON file. <a href="#/privacy">Privacy notice</a></p>
+      <button class="btn" id="export">Download my data</button></div>` : ''}
     ${own ? `<div class="panel danger-zone"><h3>Delete account</h3>
-      <p class="small muted">Deletes your login, email and Discord link, and removes your name and avatar. Past results stay, shown as "Deleted player".
+      <p class="small muted">Deletes your login, email and Discord link, and removes your name. Past results stay, shown as "Deleted player".
         <a href="#/privacy">Details</a></p>
       <button class="btn danger" id="delete">Delete my account</button></div>` : ''}
 
@@ -85,9 +88,24 @@ export default async function profile(el, [id], { state }) {
       location.hash = '#/matches';
     } catch (err) { fail(err); b.disabled = false; }
   });
+  el.querySelector('#export')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const data = await api.rpc('export_my_data');
+      const here = location.origin + location.pathname;
+      const doc = { site: window.TL_CONFIG?.SITE_NAME || 'Tamer League', site_url: here, privacy_notice: `${here}#/privacy`, ...data };
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }));
+      a.download = `my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (err) {
+      fail(/export_my_data/.test(err.message) ? new Error('Data download is not set up on this site yet. Ask an admin.') : err);
+    } finally { b.disabled = false; }
+  });
   el.querySelector('#delete')?.addEventListener('click', () => {
     openDialog(`<h2>Delete your account?</h2>
-      <p>This can't be undone. Your login, email and Discord link are deleted, your name and avatar are removed,
+      <p>This can't be undone. Your login, email and Discord link are deleted, your name is removed,
         and you leave any tournaments that haven't started. Past results stay as "Deleted player".</p>
       <label class="confirm">Type <strong>DELETE</strong> to confirm<input id="confirm-del" autocomplete="off"></label>
       <div class="row end"><button class="btn ghost" data-close>Keep my account</button>

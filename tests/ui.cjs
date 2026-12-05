@@ -16,12 +16,14 @@ function session(i) {
 }
 
 const errors = [];
+const external = [];   // requests to any other site: the pages must not make any (privacy: no third parties)
 let browser;
 async function pageAs(i, opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, ...opts });
   if (i) await ctx.addInitScript((s) => { if (location.protocol === 'http:') localStorage.setItem('sb-localhost-auth-token', s); }, JSON.stringify(session(i)));
   const page = await ctx.newPage();
-  page.on('console', (m) => { if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)/.test(m.text())) errors.push(`[u${i}] ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[u${i}] ${m.text()}`); });
+  page.on('request', (r) => { const u = r.url(); if (!u.startsWith(BASE) && !/^(data|blob|about):/.test(u)) external.push(`[u${i}] ${u}`); });
   page.on('pageerror', (e) => errors.push(`[u${i}] pageerror ${e.stack}`));
   return page;
 }
@@ -52,6 +54,7 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   await shot(p, '02-double-elim-finished');
   await go(p, '#/ladder');
   expect((await p.locator('.lb tbody tr').count()) >= 10, 'ladder lists rated players');
+  expect((await p.locator('img.av').count()) === 0 && (await p.locator('.lb .av-i').count()) >= 10, 'initials instead of Discord pictures, even where a link is stored');
   expect(!(await p.isVisible('th:text("Win %")')) && !(await p.isVisible('th:text("W–L")')), 'ladder shows no win/loss records');
   await shot(p, '03-ladder');
   await go(p, '#/ladder/points');
@@ -265,12 +268,28 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
   await go(adm, '#/tournaments');
   expect((await adm.locator(`a[href="#/t/${ctid}"]`).count()) === 0, 'tournament deleted from the list');
 
+  // download my data (migration 007)
+  await go(org, `#/p/${uid(2)}`);
+  const [dl] = await Promise.all([org.waitForEvent('download'), org.click('#export')]);
+  const exported = JSON.parse(require('fs').readFileSync(await dl.path(), 'utf8'));
+  expect(exported.user_id === uid(2) && exported.profile?.username && exported.tournaments_organized?.length > 0
+    && 'login' in exported && exported.privacy_notice?.endsWith('#/privacy') && /^my-data-\d{4}-\d\d-\d\d\.json$/.test(dl.suggestedFilename()),
+    'player downloads their data as JSON');
+  await go(org, `#/p/${uid(3)}`);
+  expect(!(await org.isVisible('#export')), 'no data download on other players\' profiles');
+
   // privacy page
   const anon = await pageAs(null);
   await go(anon, '#/');
   await anon.click('.foot a[href="#/privacy"]');
   await anon.waitForSelector('.prose h1');
   expect((await anon.textContent('.prose')).includes('Deleting your account'), 'privacy page reachable from footer');
+  const notice = await anon.textContent('.prose');
+  expect(['Who is responsible', 'legal basis', 'Service providers', 'How long it', 'Your rights', 'Art. 77', 'Cookies'].every((s) => notice.includes(s)),
+    'privacy notice covers controller, legal bases, recipients, retention and rights');
+  expect(!(await anon.isVisible('.warn-box')), 'config reminder hidden from visitors');
+  await go(adm, '#/privacy');
+  expect(await adm.isVisible('.warn-box'), 'admins are told what the notice is missing');
   await shot(anon, '13-privacy');
 
   // deletion refused while playing in a live tournament (u3 is in the live Swiss event)
@@ -307,6 +326,7 @@ function expect(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console
     await shot(mob, n, h !== '#/t/1');
   }
 
+  expect(!external.length, `no requests to other sites${external.length ? ':\n' + [...new Set(external)].join('\n') : ''}`);
   await browser.close();
   if (errors.length) { console.log('CONSOLE ERRORS:\n' + errors.join('\n')); process.exit(1); }
   console.log('UI TESTS PASSED');

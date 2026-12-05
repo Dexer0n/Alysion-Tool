@@ -10,5 +10,5 @@ psql -X -q -v ON_ERROR_STOP=1 -d tl_demo \
   -f tests/supabase_stub.sql -f supabase/schema.sql -f tests/seed_demo.sql
 # migrations run after the demo data, the same order as upgrading a live database
 for m in supabase/migrations/*.sql; do psql -X -q -v ON_ERROR_STOP=1 -d tl_demo -f "$m"; done
-psql -X -q -v ON_ERROR_STOP=1 -d tl_demo -f tests/seed_demo_decks.sql -f tests/seed_demo_006.sql
+psql -X -q -v ON_ERROR_STOP=1 -d tl_demo -f tests/seed_demo_decks.sql -f tests/seed_demo_006.sql -f tests/seed_demo_legacy_avatars.sql
 echo "tl_demo ready"

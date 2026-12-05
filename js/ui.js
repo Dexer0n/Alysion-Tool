@@ -30,11 +30,9 @@ export const ordinal = (n) => {
 export const rating = (r) => (r == null ? '—' : Math.round(r).toString());
 export const provisional = (rd) => rd > 110;
 
+// Initials only, never the Discord picture: its link contains the player's Discord account ID,
+// and loading it would send every visitor's IP address to Discord.
 export function avatar(p, size = 28) {
-  const url = p?.avatar_url;
-  if (typeof url === 'string' && url.startsWith('https://')) {
-    return `<img class="av" src="${esc(url)}" width="${size}" height="${size}" alt="" loading="lazy">`;
-  }
   const ini = esc((p?.username || '?').trim().charAt(0).toUpperCase() || '?');
   return `<span class="av av-i" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.45)}px">${ini}</span>`;
 }

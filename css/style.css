@@ -142,6 +142,8 @@ dialog::backdrop { background: rgba(3, 6, 15, .7); }
 .prose h2 { margin-top: 28px; }
 .prose li { margin-bottom: 6px; }
 .prose .tbl { margin: 8px 0 14px; }
+.warn-box { border-color: var(--warn); color: var(--ink); margin: 12px 0; }
+.warn-box code { color: var(--warn); }
 .lead-s { font-size: 18px; color: var(--mute); }
 .foot { border-top: 1px solid var(--line); color: var(--mute); font-size: 13px; text-align: center; padding: 18px 16px; }
 
